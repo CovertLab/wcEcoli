@@ -359,6 +359,18 @@ class Metabolism(object):
 		self.constraints_to_disable = [rxn["disabled reaction"]
 			for rxn in raw_data.disabled_kinetic_reactions]
 
+		# Catalyzed reactions switched off whenever oxygen can be imported
+		# (see metabolic_reactions_oxygen_inactivated.tsv). Includes the
+		# " (reverse)" direction of any listed reaction that was split.
+		self.oxygen_inactivated_reactions = []
+		for row in raw_data.metabolic_reactions_oxygen_inactivated:
+			rxn_ids = [rxn for rxn in (row['reaction_id'], row['reaction_id'] + REVERSE_TAG)
+				if rxn in reactions_with_catalyst]
+			if not rxn_ids:
+				raise ValueError(f'{row["reaction_id"]} in metabolic_reactions_oxygen_inactivated.tsv'
+					' is not a catalyzed reaction in the model.')
+			self.oxygen_inactivated_reactions.extend(rxn_ids)
+
 		# Properties for conversion of fluxes to those for base reaction IDs
 		self.base_reaction_ids = base_rxn_ids
 		self.reaction_id_to_base_reaction_id = rxn_id_to_base_rxn_id

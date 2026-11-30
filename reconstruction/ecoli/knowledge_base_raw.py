@@ -51,6 +51,7 @@ LIST_OF_DICT_FILENAMES = [
 	"metabolic_reactions_added.tsv",
 	"metabolic_reactions_modified.tsv",
 	"metabolic_reactions_removed.tsv",
+	"metabolic_reactions_oxygen_inactivated.tsv",
 	"metabolism_kinetics.tsv",
 	"metabolite_concentrations.tsv",
 	"metabolite_concentrations_removed.tsv",

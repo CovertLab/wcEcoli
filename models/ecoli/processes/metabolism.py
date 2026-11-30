@@ -27,6 +27,7 @@ TIME_UNITS = units.s
 CONC_UNITS = COUNTS_UNITS / VOLUME_UNITS
 CONVERSION_UNITS = MASS_UNITS * TIME_UNITS / VOLUME_UNITS
 GDCW_BASIS = units.mmol / units.g / units.h
+OXYGEN_ID = 'OXYGEN-MOLECULE[p]'
 
 USE_KINETICS = True
 
@@ -243,7 +244,7 @@ class Metabolism(wholecell.processes.process.Process):
 
 		## Set reaction limits for maintenance and catalysts present
 		self.model.set_reaction_bounds(catalyst_counts, counts_to_molar,
-			coefficient, translation_gtp)
+			coefficient, translation_gtp, oxygen_available=OXYGEN_ID in unconstrained)
 
 		## Constrain reactions based on targets
 		targets, upper_targets, lower_targets = self.model.set_reaction_targets(kinetic_enzyme_counts,
@@ -445,6 +446,9 @@ class FluxBalanceAnalysisModel(object):
 		v = metabolism.catalysis_matrix_V
 		shape = (i.max() + 1, j.max() + 1)
 		self.catalysis_matrix = csr_matrix((v, (i, j)), shape=shape)
+		oxygen_inactivated = set(getattr(metabolism, 'oxygen_inactivated_reactions', []))
+		self.oxygen_inactivated_mask = np.array([rxn in oxygen_inactivated
+			for rxn in self.reactions_with_catalyst], dtype=bool)
 
 		# Function to compute reaction targets based on kinetic parameters and molecule concentrations
 		self.get_kinetic_constraints = metabolism.get_kinetic_constraints
@@ -582,7 +586,7 @@ class FluxBalanceAnalysisModel(object):
 			self.fba.setExternalMoleculeLevels(levels, molecules=molecules, force=force, allow_export=True)
 
 	def set_reaction_bounds(self, catalyst_counts, counts_to_molar, coefficient,
-			gtp_to_hydrolyze):
+			gtp_to_hydrolyze, oxygen_available=False):
 		"""
 		Set reaction bounds for constrained reactions in the FBA object.
 
@@ -593,6 +597,8 @@ class FluxBalanceAnalysisModel(object):
 				(mass.time/volume units)
 			gtp_to_hydrolyze (float): number of GTP molecules to hydrolyze to
 				account for consumption in translation
+			oxygen_available (bool): if True, reactions listed in
+				metabolic_reactions_oxygen_inactivated.tsv get an upper bound of 0
 		"""
 
 		# Maintenance reactions
@@ -616,6 +622,8 @@ class FluxBalanceAnalysisModel(object):
 		reaction_bounds = np.inf * np.ones(len(self.reactions_with_catalyst))
 		no_rxn_mask = self.catalysis_matrix.dot(catalyst_counts) == 0
 		reaction_bounds[no_rxn_mask] = 0
+		if oxygen_available:
+			reaction_bounds[self.oxygen_inactivated_mask] = 0
 		self.fba.setReactionFluxBounds(self.reactions_with_catalyst,
 			upperBounds=reaction_bounds, raiseForReversible=False)
 
