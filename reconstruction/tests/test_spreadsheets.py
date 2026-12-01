@@ -3,7 +3,8 @@ from io import BytesIO, TextIOWrapper
 import os
 import unittest
 
-from reconstruction.spreadsheets import JsonReader, JsonWriter, read_tsv, tsv_reader
+from reconstruction.spreadsheets import (DuplicateKeyDict, JsonReader,
+	JsonWriter, find_duplicate_keys, read_tsv, tsv_reader)
 from wholecell.utils import units
 
 
@@ -22,6 +23,10 @@ INPUT_DATA_WITH_PRIVATE_FIELD = b'''"id"\t"ourLocation"\t"_\xE2\x82\xAC:xyz"\t"m
 2.71828\t["c"]\t"Location from \xe2\x8a\x972011."\t12
 '''
 NONPRIVATE_FIELD_NAMES = ['id', 'ourLocation', 'mass']
+INPUT_DATA_WITH_DUPLICATE_KEYS = b'''"id"\t"stoichiometry"
+"RXN-A"\t{"MET[c]": -1, "KG[c]": -1, "KG[c]": 1, "MET[c]": 1, "GLT[c]": 1}
+"RXN-B"\t{"MET[c]": -1, "GLT[c]": 1}
+'''
 
 
 class Test_Spreadsheets(unittest.TestCase):
@@ -58,6 +63,22 @@ class Test_Spreadsheets(unittest.TestCase):
 			'ourLocation': ["c"],
 			'mass': 12 * units.g}
 		assert set(l[0].keys()) == set(NONPRIVATE_FIELD_NAMES)
+
+	def test_json_reader_duplicate_keys(self):
+		byte_stream = BytesIO(INPUT_DATA_WITH_DUPLICATE_KEYS)
+		read_stream = TextIOWrapper(byte_stream)
+		l = list(JsonReader(read_stream))
+
+		# The last value of a repeated key is kept, as with json.loads(), and
+		# the repeated keys are listed in order of first repeat
+		stoich = l[0]['stoichiometry']
+		assert isinstance(stoich, DuplicateKeyDict)
+		assert stoich == {'MET[c]': 1, 'KG[c]': 1, 'GLT[c]': 1}
+		assert find_duplicate_keys(stoich) == ['KG[c]', 'MET[c]']
+		assert find_duplicate_keys([{'x': stoich}]) == ['KG[c]', 'MET[c]']
+
+		assert type(l[1]['stoichiometry']) is dict
+		assert find_duplicate_keys(l[1]['stoichiometry']) == []
 
 	def test_tsv_reader(self):
 		with tsv_reader(JAVIER_TABLE) as reader:

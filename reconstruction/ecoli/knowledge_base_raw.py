@@ -11,7 +11,7 @@ import json
 from typing import List, Dict, Optional
 import warnings
 
-from reconstruction.spreadsheets import read_tsv
+from reconstruction.spreadsheets import find_duplicate_keys, read_tsv
 from wholecell.io import tsv
 from wholecell.utils import units  # used by eval()
 from wholecell.utils.constants import DEFAULT_PROTEIN_DEGRADATION_COMBO
@@ -173,6 +173,17 @@ PPGPP_WORKAROUND_FOLD_CHANGES = {
 RESTORE_PPGPP_WORKAROUND_PDR_COMBOS: List[str] = ['PDR_combo_2020']
 RESTORE_PPGPP_WORKAROUND_GROUPS: List[str] = ['lexA_rpsU']
 
+# (table, column) pairs exempt from the duplicate-key check.
+# complexation_reactions cofactors: 68 rows repeat a cofactor key, every
+# repeat with coefficient 1 (i.e. ACETOLACTSYNI-CPLX_RXN lists TPP, FAD and
+# Mg2+ twice each). The reader keeps the last value, so these counts are
+# undercounted, not summed. This is harmless only because no code reads the
+# column as of 11/28/26, but should be revisited when cofactors are treated as
+# subunits needed for assembly (and not just assumed to be non-limiting).
+DUPLICATE_JSON_KEYS_ALLOWED = {
+	('complexation_reactions', 'cofactors'),
+	}
+
 MODIFIED_DATA = {
 	'complexation_reactions': 'complexation_reactions_modified',
 	'metabolic_reactions': 'metabolic_reactions_modified',
@@ -325,6 +336,7 @@ class KnowledgeBaseEcoli(object):
 
 		self._join_data()
 		self._modify_data()
+		self._check_duplicate_json_keys()
 
 		if self.new_genes_option != 'off':
 			self._check_new_gene_ids(nested_attr)
@@ -564,6 +576,48 @@ class KnowledgeBaseEcoli(object):
 						f'{modify_attr} because of one or more entries in '
 						f'{modify_attr} that do not exist in {data_attr} '
 						f'(nonexistent entries: {id_diff}).')
+
+	def _check_duplicate_json_keys(self):
+		"""
+		Raise if any loaded entry still has a JSON object with repeated keys
+		after rows are removed, added and modified. The reader keeps only the
+		last value of a repeated key (e.g. a metabolite listed as both a
+		reactant and a product), which silently changes the data. Fix these
+		entries in the matching _modified or _removed file, or add the column
+		to DUPLICATE_JSON_KEYS_ALLOWED if the repeats are expected.
+		"""
+		errors = []
+
+		def check(obj, prefix):
+			for attr, value in vars(obj).items():
+				name = f'{prefix}{attr}'
+				if isinstance(value, DataStore):
+					check(value, f'{name}.')
+				elif isinstance(value, list):
+					for row in value:
+						if not isinstance(row, dict):
+							continue
+						row_id = next(iter(row.values()), None)
+						for col, entry in row.items():
+							if (name, col) in DUPLICATE_JSON_KEYS_ALLOWED:
+								continue
+							repeated = find_duplicate_keys(entry)
+							if repeated:
+								errors.append(
+									f'{name} {row_id!r} column {col!r}: '
+									f'{repeated}')
+				elif isinstance(value, dict):
+					for key, entry in value.items():
+						repeated = find_duplicate_keys(entry)
+						if repeated:
+							errors.append(f'{name} {key!r}: {repeated}')
+
+		check(self, '')
+		if errors:
+			raise ValueError(
+				'JSON objects with repeated keys in the flat files (only the '
+				'last value of each repeated key is kept):\n'
+				+ '\n'.join(errors))
 
 	def _check_new_gene_ids(self, nested_attr):
 		"""

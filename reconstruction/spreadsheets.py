@@ -24,6 +24,52 @@ def comment_line(line):
 	return line.lstrip().startswith('#')
 
 
+class DuplicateKeyDict(dict):
+	"""A dict decoded from a JSON object that repeats one or more keys.
+
+	json.loads() keeps only the last value of a repeated key, so a repeated
+	key silently drops the earlier values (e.g. a metabolite that appears as
+	both a reactant and a product in one stoichiometry). The dict keeps the
+	same last-value-wins contents and lists the repeated keys in
+	duplicate_keys so that callers can reject or fix these entries.
+	"""
+	def __init__(self, pairs, duplicate_keys):
+		super().__init__(pairs)
+		self.duplicate_keys = duplicate_keys
+
+
+def _json_object_from_pairs(pairs):
+	# type: (List[Any]) -> Dict[str, Any]
+	"""object_pairs_hook for json.loads() that marks repeated keys."""
+	seen = set()
+	duplicate_keys = []
+	for key, _ in pairs:
+		if key in seen and key not in duplicate_keys:
+			duplicate_keys.append(key)
+		seen.add(key)
+
+	if duplicate_keys:
+		return DuplicateKeyDict(pairs, duplicate_keys)
+	return dict(pairs)
+
+
+def find_duplicate_keys(value):
+	# type: (Any) -> List[str]
+	"""
+	Return the repeated JSON keys anywhere in a decoded value.
+	"""
+	duplicate_keys = []
+	if isinstance(value, DuplicateKeyDict):
+		duplicate_keys.extend(value.duplicate_keys)
+	if isinstance(value, dict):
+		for v in value.values():
+			duplicate_keys.extend(find_duplicate_keys(v))
+	elif isinstance(value, list):
+		for v in value:
+			duplicate_keys.extend(find_duplicate_keys(v))
+	return duplicate_keys
+
+
 # TODO(jerry): Implementing this on wholecell.io.tsv.dict_reader/dict_writer
 #  would simplify it a little.
 
@@ -167,7 +213,9 @@ class JsonReader(object):
 			key = fieldname
 
 			try:
-				value = json.loads(raw_value) if raw_value else ""
+				value = json.loads(
+					raw_value, object_pairs_hook=_json_object_from_pairs
+					) if raw_value else ""
 
 			except (ValueError, TypeError) as e:
 				repr(e)  # TODO(jerry): Why call repr() and discard the result?
