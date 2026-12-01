@@ -7,8 +7,8 @@ Each generation of each lineage is split into TRACE_POINTS equal fractions of
 the cell cycle and the mean total (active plus free) taken in each, so
 lineages with cycles of different length line up generation by generation.
 Lines are the median across surviving lineages at each point, for the no-GFP
-control (grey) and the design nearest the second entry of
-FIG5_PROTEOME_SHARES (RNAP and ribosome colours). The dashed line is
+control (grey) and the showcase design, nearest SHOWCASE_PROTEOME_SHARE
+(RNAP and ribosome colours). The dashed line is
 induction.
 
 This is a variant analysis rather than multigen, because a median across
@@ -34,10 +34,10 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			validationDataFile, metadata):
 		data = gfp_paper_data.load(inputDir, simDataFile, metadata,
 			plotOutDir, self.cpus)
-		high = gfp_paper_data.nearest_design(data.designs,
-			C.FIG5_PROTEOME_SHARES[-1])
+		showcase = gfp_paper_data.nearest_design(data.designs,
+			C.SHOWCASE_PROTEOME_SHARE)
 		control = gfp_paper_data.CONTROL_VARIANT
-		variants = [control, int(high['variant'])]
+		variants = [control, int(showcase['variant'])]
 		traces = gfp_paper_data.cycle_traces(data, variants, plotOutDir,
 			self.cpus)
 		alive = data.lineages[data.lineages['survived']]
@@ -77,17 +77,17 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		handles = [Line2D([], [], color=style.COLORS['control'],
 			label='no GFP'), Line2D([], [], color=style.INK,
 			label='GFP %.0f%% of proteome, median of %d lineages' % (
-			PERCENT * high['gfp_proteome_share'],
-			n_lineages.get(int(high['variant']), 0)))]
+			PERCENT * showcase['gfp_proteome_share'],
+			n_lineages.get(int(showcase['variant']), 0)))]
 		style.legend_below(fig, handles, ncol=1)
 
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),
 			script=__file__, batch=inputDir, sim_data_path=simDataFile,
 			n=int(sum(n_lineages.values())),
 			notes='Median over surviving lineages of %d-point within-cycle'
-				' means of total RNAP and ribosomes. Lineages: %s. High GFP ='
+				' means of total RNAP and ribosomes. Lineages: %s. Showcase ='
 				' variant %d.' % (gfp_paper_data.TRACE_POINTS, n_lineages,
-				high['variant']),
+				showcase['variant']),
 			**data.provenance(variants))
 
 

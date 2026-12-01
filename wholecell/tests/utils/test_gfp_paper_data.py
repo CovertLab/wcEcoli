@@ -159,6 +159,18 @@ class TestLineages(unittest.TestCase):
 		self.assertAlmostEqual(designs.loc[5, 'relative_growth_rate'], 0.5)
 		self.assertFalse(designs.loc[0, 'failed'])
 
+	def test_representative_seed_is_a_survivor(self):
+		# Variant 5 has one surviving lineage (seed 0) and one lost (seed 1).
+		self.assertEqual(D.representative_seed(self.lineages, 5), 0)
+		self.assertIsNone(D.representative_seed(self.lineages, 99))
+
+	def test_marking_threshold(self):
+		# More than FAILED_LINEAGE_FRACTION (5%) lost: one of 35 is not
+		# marked, two of 35 are, and any loss of 5 seeds is.
+		marked = D.lost_too_many([35, 35, 5, 5, 0], [34, 33, 4, 5, 0])
+		self.assertEqual(list(marked), [False, True, True, False, False])
+		self.assertTrue(D.lost_too_many(35, 0))
+
 
 class TestPanelName(unittest.TestCase):
 	def test_label_from_manifest(self):
@@ -190,6 +202,29 @@ class TestPanelName(unittest.TestCase):
 				'gfp_paper_share_of_active_rnap_vs_ribosomes.py',
 				'gfp_paper_growth_vs_gfp_ribosome_share_per_cycle.py'):
 			self.assertTrue(style.panel_name(script).startswith('Figure_3'))
+
+
+class TestAssemblerLineage(unittest.TestCase):
+	"""assemble_figures defaults 5A and 6A to 1B's representative lineage."""
+
+	def _sidecar(self, directory, content):
+		import json
+		with open(os.path.join(directory, 'Figure_1B_x.json'), 'w') as f:
+			json.dump(content, f)
+
+	def test_field_then_notes(self):
+		from runscripts.gfp_paper import assemble_figures as A
+		manifest = {'1B': ('variant', 'x')}
+		with tempfile.TemporaryDirectory() as d:
+			self.assertIsNone(A.representative_lineage(manifest, [d]))
+			self._sidecar(d, {'notes': 'Showcase = variant 6 (GFP 0.349 of'
+				' proteome); representative lineage seed 5. 40 bins.'})
+			self.assertEqual(A.representative_lineage(manifest, [d]),
+				'v000006_s000005')
+			self._sidecar(d, {'representative': {'variant': 4, 'seed': 12},
+				'notes': 'Showcase = variant 6; representative lineage seed 5'})
+			self.assertEqual(A.representative_lineage(manifest, [d]),
+				'v000004_s000012')
 
 
 class TestRbsColour(unittest.TestCase):

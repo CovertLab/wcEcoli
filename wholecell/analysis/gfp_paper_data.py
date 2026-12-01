@@ -41,8 +41,10 @@ What counts as a lineage surviving
 ----------------------------------
 A lineage survives if its last analysis generation (ANALYSIS_LAST_GEN) both
 exists and divided. Design means use surviving lineages only, so a design
-that lost lineages is biased toward its healthier ones; those designs are
-flagged `failed` and drawn hollow (gfp_paper_style.design_scatter).
+that lost lineages is biased slightly toward its healthier ones. A design that
+lost more than FAILED_LINEAGE_FRACTION of its lineages is flagged `failed` and
+drawn hollow (gfp_paper_style.design_scatter); the flag is for display only,
+and fits use every design.
 
 Only cell cycles that divided enter the window means; a cycle that stopped
 part-way has a truncated time series and no meaningful growth rate.
@@ -239,6 +241,25 @@ def nearest_design(designs: pd.DataFrame, share: float) -> pd.Series:
 		raise ValueError('no induced design has a surviving lineage')
 	gap = (candidates['gfp_proteome_share'] - share).abs()
 	return candidates.loc[gap.idxmin()]
+
+
+def representative_seed(lineages: pd.DataFrame, variant: int
+		) -> Optional[int]:
+	"""
+	The surviving lineage of `variant` whose window-mean relative growth is
+	closest to the median over its surviving lineages: typical rather than
+	chosen by eye. None if the design has no surviving lineage.
+	"""
+	lineages = lineages[lineages['variant'] == variant]
+	alive = lineages[lineages['survived']
+		& np.isfinite(lineages['relative_growth_rate'])]
+	if alive.empty:
+		alive = lineages[lineages['survived']]
+	if alive.empty:
+		return None
+	median = alive['relative_growth_rate'].median()
+	return int(alive.loc[(alive['relative_growth_rate'] - median).abs()
+		.idxmin(), 'seed'])
 
 
 # --------------------------------------------------------------------------
@@ -854,7 +875,8 @@ def _ci95(values) -> float:
 def design_table(lineages: pd.DataFrame, gene: GeneInfo) -> pd.DataFrame:
 	"""
 	One row per design: means over surviving lineages, with a 95% CI on
-	relative growth and the survival counts the hollow markers need.
+	relative growth, the survival counts and the `failed` flag (more than
+	FAILED_LINEAGE_FRACTION of lineages lost) the hollow markers need.
 
 	Ratios are again recomputed from mean raw quantities.
 	"""
@@ -877,9 +899,23 @@ def design_table(lineages: pd.DataFrame, gene: GeneInfo) -> pd.DataFrame:
 			alive['doubling_time_min'].dropna().values)
 		rows.append(row)
 	designs = add_derived_columns(pd.DataFrame(rows), gene)
-	designs['failed'] = designs['n_lineages_survived'] < designs[
-		'n_lineages_total']
+	designs['failed'] = lost_too_many(designs['n_lineages_total'],
+		designs['n_lineages_survived'])
 	return designs.sort_values('variant').reset_index(drop=True)
+
+
+def lost_too_many(n_total, n_survived):
+	"""
+	Whether a design lost more than FAILED_LINEAGE_FRACTION of its lineages.
+
+	Elementwise on arrays or Series; the one rule every panel marks designs
+	by.
+	"""
+	n_total = np.asarray(n_total, dtype=float)
+	n_lost = n_total - np.asarray(n_survived, dtype=float)
+	with np.errstate(divide='ignore', invalid='ignore'):
+		return (n_total > 0) & (n_lost / n_total
+			> C.FAILED_LINEAGE_FRACTION)
 
 
 def lost_designs(designs: pd.DataFrame) -> str:

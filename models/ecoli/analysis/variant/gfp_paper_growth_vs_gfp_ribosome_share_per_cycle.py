@@ -100,7 +100,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		ax.set_xlabel('GFP share of active ribosomes')
 		ax.set_ylabel(ylabel)
 		style.legend_with_failed(ax, bool(cycles['lineage_failed'].any()),
-			below=True)
+			below=True, label=style.LINEAGE_FAILED_LABEL)
 
 		on = cycles[cycles['variant'] != gfp_paper_data.CONTROL_VARIANT]
 		if len(on) > 2:

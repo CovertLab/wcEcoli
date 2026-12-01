@@ -3,8 +3,8 @@ Ribosomes and RNA polymerases per cell against GFP's share of the proteome.
 
 # Figure 2D
 
-One point per design, window means over surviving lineages, hollow where some
-lineages failed. Totals are active plus free (ribosomes: active plus the
+One point per design, window means over surviving lineages, hollow where more
+than FAILED_LINEAGE_FRACTION of lineages failed. Totals are active plus free (ribosomes: active plus the
 smaller of free 30S and 50S; RNAP: active plus free complexes). Each axis
 carries a small promoter x RBS heatmap of the same quantity, so a point can
 be traced to its design.

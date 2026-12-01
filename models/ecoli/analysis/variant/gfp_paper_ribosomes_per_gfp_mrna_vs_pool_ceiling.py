@@ -7,7 +7,8 @@ ribosomes.
 
 Each point is one design (promoter x RBS), averaged over the analysis window
 of its surviving lineages; one line per RBS strength, running through the
-promoter strengths. Hollow points are designs where some lineages failed.
+promoter strengths. Hollow points are designs where more than FAILED_LINEAGE_FRACTION of
+lineages failed.
 
 - "mRNA full of ribosomes" is the gfp transcript length over the ribosome
 	footprint, both read from sim_data: the most ribosomes one mRNA can hold.

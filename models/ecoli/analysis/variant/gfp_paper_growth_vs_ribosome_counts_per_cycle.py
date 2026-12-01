@@ -4,8 +4,8 @@ Growth against ribosomes per cell, one point per cell cycle.
 # Figure 2F
 
 Every divided cell cycle in the analysis window, for the no-GFP control and
-the designs nearest each FIG5_PROTEOME_SHARES, so the same "GFP 14%" and
-"GFP 35%" as Figure 5. Ribosomes are the cycle's mean total (active plus
+the designs nearest each FIG5_PROTEOME_SHARES, so the same "GFP 20%" (the
+showcase) and "GFP 35%" as Figure 5. Ribosomes are the cycle's mean total (active plus
 free 70S-forming pairs). Cycles from lineages that later failed are hollow.
 Two versions while decision D4 is open:
 	growth rate     cycle growth rate over the seed-matched control lineage's
@@ -96,7 +96,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		ax.set_xlabel('ribosomes per cell')
 		ax.set_ylabel(ylabel)
 		style.legend_with_failed(ax, bool(cycles['lineage_failed'].any()),
-			below=True)
+			below=True, label=style.LINEAGE_FAILED_LABEL)
 		if len(cycles) > 2:
 			rho, p = stats.spearmanr(cycles['total_ribosomes'], cycles[column])
 			correlation = 'Spearman rho %.3f (p %.2g) over %d cycles' % (

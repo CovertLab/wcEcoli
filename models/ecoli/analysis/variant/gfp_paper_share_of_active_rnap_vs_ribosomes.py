@@ -7,7 +7,7 @@ gfp, against GFP's share of the proteome.
 One pair of points per design: the share of active ribosomes making GFP
 (RibosomeData n_ribosomes_per_transcript; ribosome colour) and the share of active RNAPs transcribing gfp (RNAP
 colour), window means over surviving lineages. Hollow points are designs where
-some lineages failed.
+more than FAILED_LINEAGE_FRACTION of lineages failed.
 
 The short RNAP-coloured dashes mark, for each design, the RNAP share gfp would
 hold if every gfp copy were packed with polymerases footprint to footprint

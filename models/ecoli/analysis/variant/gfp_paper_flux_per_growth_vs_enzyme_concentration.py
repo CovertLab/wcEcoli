@@ -5,7 +5,7 @@ relative to no GFP.
 # Figure 4C
 
 One point per design (window means over surviving lineages), hollow where
-some lineages failed:
+more than FAILED_LINEAGE_FRACTION of lineages failed:
 	enzyme concentration      median over the kcat-bounded enzymes (as 4B)
 	                          of the design's concentration over the no-GFP
 	                          control's

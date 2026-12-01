@@ -12,6 +12,8 @@ normalised by its own length). Dashed lines: Cooper-Helmstetter,
 C and D from sim_data and tau the design's own mean doubling time.
 
 "High GFP" is the design nearest the second entry of FIG5_PROTEOME_SHARES.
+Its representative lineage (gfp_paper_data.representative_seed) is recorded
+in the sidecar, so 5A shows a lineage of the same design.
 The supporting claim: the model's dosage follows Cooper-Helmstetter with and
 without burden, so slower growth means fewer copies, most of all near oriC.
 """
@@ -101,6 +103,9 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 				% (N_BINS, replication.c_period_in_mins,
 				replication.d_period_in_mins, '; '.join(notes),
 				high['variant']),
+			representative={'variant': int(high['variant']),
+				'seed': gfp_paper_data.representative_seed(data.lineages,
+				int(high['variant']))},
 			**data.provenance(variants))
 
 

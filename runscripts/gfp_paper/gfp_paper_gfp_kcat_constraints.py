@@ -81,7 +81,8 @@ def summarise(lineages, column):
 		.values) for b, p, r in zip(arms['bound'], arms['promoter'],
 		arms['rbs'])]
 	failed = lineages[lineages['promoter'] > 0].groupby(['bound', 'promoter',
-		'rbs'])['survived'].apply(lambda s: not s.all())
+		'rbs'])['survived'].apply(lambda s: bool(gfp_paper_data.lost_too_many(
+		len(s), int(s.sum()))))
 	arms['failed'] = [bool(failed.get((b, p, r), False)) for b, p, r in
 		zip(arms['bound'], arms['promoter'], arms['rbs'])]
 	deltas = []

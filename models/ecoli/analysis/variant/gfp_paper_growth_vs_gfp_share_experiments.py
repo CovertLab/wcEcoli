@@ -4,12 +4,12 @@ Growth against GFP's share of the proteome, one point per design.
 # Figure 2C
 
 Each point is a design's window mean over its surviving lineages; hollow
-points are designs where some lineages failed. A straight line is fitted
-(least squares) to growth rate relative to the seed-matched control against
-GFP share, using the no-GFP control (1 at 0%, by definition) and every design
-where all lineages survived; it is solid over the range it was fitted to and
-dashed beyond. The slope and intercept are in the
-sidecar. Two versions while decision D4 is open:
+points are designs that lost more than FAILED_LINEAGE_FRACTION of their
+lineages. A straight line is fitted (least squares) to growth rate relative to
+the seed-matched control against GFP share, using the no-GFP control (1 at
+0%, by definition) and every GFP design with a surviving lineage, hollow or
+not; it is solid over the range it was fitted to and dashed beyond. The slope
+and intercept are in the sidecar. Two versions while decision D4 is open:
 	growth rate     relative growth rate, the fitted line, a dashed line at 1
 	doubling time   minutes (suffix DOUBLING_TIME_PART); the same fit drawn
 	                as control doubling time / fitted relative growth rate,
@@ -48,16 +48,16 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		designs = designs[np.isfinite(designs['gfp_proteome_share'])
 			& np.isfinite(designs['relative_growth_rate'])]
 		x = PERCENT * designs['gfp_proteome_share'].values
-		complete = ~designs['failed'].values
-		fit_x = np.append(0.0, x[complete])
-		fit_y = np.append(1.0, designs['relative_growth_rate'].values[complete])
+		# Fit on every design; the hollow marking is display only.
+		fit_x = np.append(0.0, x)
+		fit_y = np.append(1.0, designs['relative_growth_rate'].values)
 		if fit_x.size >= 2:
 			slope, intercept = np.polyfit(fit_x, fit_y, 1)
 		else:
 			slope = intercept = np.nan
 		control_dt = float(data.designs.loc[data.designs['variant']
 			== gfp_paper_data.CONTROL_VARIANT, 'doubling_time_min'].iloc[0])
-		x_fit_end = float(x[complete].max()) if complete.any() else np.nan
+		x_fit_end = float(x.max()) if len(x) else np.nan
 		x_end = max(75.0, float(np.nanmax(x)) if len(x) else 75.0)
 
 		versions = (
@@ -106,10 +106,10 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 				style.panel_name(__file__, part), script=__file__,
 				batch=inputDir, sim_data_path=simDataFile,
 				n=int(len(designs)),
-				notes='%s. Fit on the control and %d complete designs:'
+				notes='%s. Fit on the control and all %d GFP designs:'
 					' relative growth ='
 					' %.4f + %.5f x GFP share (%%). %s'
-					% (ylabel, int(complete.sum()), intercept, slope,
+					% (ylabel, int(len(designs)), intercept, slope,
 					'Experimental points included.' if experiments
 					is not None else 'No experimental data yet (%s).'
 					% EXPERIMENT_FILE),

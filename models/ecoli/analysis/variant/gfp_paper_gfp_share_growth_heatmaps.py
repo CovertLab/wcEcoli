@@ -4,8 +4,8 @@ GFP share of the proteome and growth across the promoter x RBS grid.
 # Figure 2B
 
 Two heatmaps over the induced designs, each cell a window mean over the
-design's surviving lineages; hatched cells are designs where some lineages
-did not complete, and a hatched cell with a dash is a design that lost every
+design's surviving lineages; hatched cells are designs that lost more than
+FAILED_LINEAGE_FRACTION of their lineages, and a hatched cell with a dash is a design that lost every
 lineage. Left: GFP share of proteome (%), on the GFP ramp. Right:
 growth, in two versions while decision D4 is open:
 	growth rate     relative to the seed-matched no-GFP control (plain name)

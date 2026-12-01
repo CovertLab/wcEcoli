@@ -104,7 +104,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 
 	@staticmethod
 	def _bars(ax, designs, heights, error=None):
-		"""Bars at each promoter, hollow where some lineages failed."""
+		"""Bars at each promoter, hollow for marked designs (see FAILED_LABEL)."""
 		color = style.rbs_color(RBS)
 		for (_, row), height in zip(designs.iterrows(), heights):
 			if not np.isfinite(height):

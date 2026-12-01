@@ -39,6 +39,7 @@ from typing import Dict, Optional, Sequence, Union
 
 import numpy as np
 
+from wholecell.analysis import gfp_paper_constants as C
 from wholecell.utils import filepath
 
 # --------------------------------------------------------------------------
@@ -195,17 +196,20 @@ def promoter_lines(ax, designs, column: str, rbs_values: Sequence[float]):
 
 
 def legend_with_failed(ax, any_failed: bool, below: bool = False,
-		ncol: int = 2, **kwargs):
+		ncol: int = 2, label: Optional[str] = None, **kwargs):
 	"""
-	The axes legend, plus the hollow-marker entry when a design failed.
+	The axes legend, plus the hollow-marker entry when anything is marked.
 
 	below=True puts it under the plot as a figure legend (legend_below)
-	instead of inside the axes.
+	instead of inside the axes. label is the hollow entry's text: FAILED_LABEL
+	(the default) for marked designs, LINEAGE_FAILED_LABEL for per-cycle
+	panels that mark the cycles of lost lineages.
 	"""
+	label = FAILED_LABEL if label is None else label
 	handles, labels = ax.get_legend_handles_labels()
 	if any_failed:
-		handles.append(failed_legend_handle())
-		labels.append(FAILED_LABEL)
+		handles.append(failed_legend_handle(label=label))
+		labels.append(label)
 	if below:
 		return legend_below(ax.figure, handles, labels, ncol=ncol)
 	return ax.legend(handles, labels, **kwargs)
@@ -268,8 +272,9 @@ def design_heatmap(ax, designs, column: str, cmap, vmin: float, vmax: float,
 	Promoter x RBS heatmap of one design-table column.
 
 	Rows are RBS strengths (strongest at the top), columns promoter
-	strengths, induced designs only. Cells of designs that lost lineages are
-	hatched, the heatmap's form of the hollow marker; a design that was run
+	strengths, induced designs only. Cells of marked designs (more than
+	FAILED_LINEAGE_FRACTION of lineages lost) are hatched, the heatmap's form
+	of the hollow marker; a design that was run
 	but lost every lineage is a hatched empty cell marked with a dash, and
 	designs not run are left blank. Values are written in ink that stays
 	legible on the cell.
@@ -343,9 +348,10 @@ def design_heatmap(ax, designs, column: str, cmap, vmin: float, vmax: float,
 	return promoters, rbs_values, any_hatched
 
 
-def hatched_legend_handle(label: str = 'some lineages did not complete'):
+def hatched_legend_handle(label: Optional[str] = None):
 	"""A hatched swatch, the heatmap form of failed_legend_handle."""
 	from matplotlib.patches import Patch
+	label = FAILED_LABEL if label is None else label
 	return Patch(facecolor='white', edgecolor=INK_MUTED, hatch='////',
 		linewidth=0.6, label=label)
 
@@ -511,11 +517,16 @@ def apply() -> None:
 # --------------------------------------------------------------------------
 # Failed lineages: one rule, applied everywhere
 #
-# Designs where some lineages died stay in the figures, drawn hollow, with
-# "some lineages failed" in the legend. A hollow point's mean comes only from
-# the lineages that survived, so it is biased toward the healthier ones; the
-# survivor count goes into the panel's metadata for that reason.
-FAILED_LABEL = 'some lineages failed'
+# A design that lost more than FAILED_LINEAGE_FRACTION of its lineages
+# (gfp_paper_data.lost_too_many) stays in the figures, drawn hollow, with
+# FAILED_LABEL in the legend. Marking is display only: every design's mean
+# comes from its surviving lineages, marked or not, and fits use all of them.
+# The survivor counts go into the panel's metadata whenever any lineage was
+# lost. Per-cycle panels instead draw each cycle of a lost lineage hollow,
+# labelled LINEAGE_FAILED_LABEL.
+FAILED_LABEL = 'over %g%% of lineages failed' % (
+	100 * C.FAILED_LINEAGE_FRACTION)
+LINEAGE_FAILED_LABEL = 'cycles from lineages that failed'
 
 
 def design_scatter(ax, x, y, color, failed=None, size=None, label=None,
@@ -527,7 +538,8 @@ def design_scatter(ax, x, y, color, failed=None, size=None, label=None,
 		ax: axes to draw on
 		x, y: coordinates, one point per design
 		color: the entity colour for this series
-		failed: boolean per point, True where some lineages did not finish
+		failed: boolean per point, True for a marked design (the `failed`
+			column of gfp_paper_data.design_table)
 		size: marker area; defaults to the rcParam marker size squared
 		label: legend label for the filled points
 	"""
@@ -550,11 +562,12 @@ def design_scatter(ax, x, y, color, failed=None, size=None, label=None,
 	return ax
 
 
-def failed_legend_handle(color=INK_MUTED):
+def failed_legend_handle(color=INK_MUTED, label: Optional[str] = None):
 	"""A hollow marker handle, for adding FAILED_LABEL to a legend once."""
 	from matplotlib.lines import Line2D
+	label = FAILED_LABEL if label is None else label
 	return Line2D([], [], linestyle='none', marker='o', markerfacecolor='none',
-		markeredgecolor=color, markeredgewidth=0.9, label=FAILED_LABEL)
+		markeredgecolor=color, markeredgewidth=0.9, label=label)
 
 
 # --------------------------------------------------------------------------
@@ -758,7 +771,8 @@ def save_panel(fig, plot_out_dir: str, name: str, script: Optional[str] = None,
 		n: Optional[int] = None, n_lineages_total: Optional[int] = None,
 		n_lineages_survived: Optional[int] = None,
 		notes: Optional[str] = None, subdir: Optional[str] = None,
-		close: bool = True, fit_layout: bool = True) -> str:
+		close: bool = True, fit_layout: bool = True,
+		representative: Optional[Dict[str, int]] = None) -> str:
 	"""
 	Write one panel as PNG, PDF and SVG plus a JSON provenance sidecar.
 
@@ -773,8 +787,11 @@ def save_panel(fig, plot_out_dir: str, name: str, script: Optional[str] = None,
 		generation_window: (first, last) inclusive generation indices
 		n: sample size behind the panel, in whatever unit the panel reports
 		n_lineages_total, n_lineages_survived: recorded whenever any design
-			lost lineages, since a hollow point averages survivors only
+			lost lineages, since every design mean averages survivors only
 		notes: anything a reader of the sidecar would need
+		representative: {'variant': v, 'seed': s} of the one lineage a panel
+			singles out (1B), so other one-lineage panels (5A, 6A) can show
+			the same one; assemble_figures.py reads it
 		subdir: optional subfolder, for panels with one file per variant/seed
 		close: close the figure afterwards
 		fit_layout: resize the figure to the panel's box in
@@ -812,6 +829,8 @@ def save_panel(fig, plot_out_dir: str, name: str, script: Optional[str] = None,
 		'n': n,
 		'n_lineages_total': n_lineages_total,
 		'n_lineages_survived': n_lineages_survived,
+		'representative': ({k: int(v) for k, v in representative.items()}
+			if representative is not None else None),
 		'layout_size_mm': saved_size_mm,
 		'git': _git_state(),
 		'packages': _package_versions(),

@@ -1,6 +1,6 @@
 """
 Where the cell's active RNA polymerases and ribosomes are working, without
-GFP and with high GFP.
+GFP and in the showcase design.
 
 # Figure 2G
 
@@ -15,8 +15,8 @@ each bar.
 
 Groups, from sim_data flags: GFP (the inserted gene), rRNA (rRNA operons;
 RNAP only), ribosomal proteins and RNAP subunits (transcription units or
-monomers flagged as such). "High GFP" is the design nearest the second entry
-of FIG5_PROTEOME_SHARES.
+monomers flagged as such). The GFP design is the showcase, nearest
+SHOWCASE_PROTEOME_SHARE.
 
 The supporting claim: the RNAP and ribosomes the cell has are diverted to GFP
 and away from making more RNAP and ribosomes.
@@ -50,14 +50,14 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			plotOutDir, self.cpus)
 		with open(simDataFile, 'rb') as f:
 			sim_data = pickle.load(f)
-		high = gfp_paper_data.nearest_design(data.designs,
-			C.FIG5_PROTEOME_SHARES[-1])
+		showcase = gfp_paper_data.nearest_design(data.designs,
+			C.SHOWCASE_PROTEOME_SHARE)
 		control = gfp_paper_data.CONTROL_VARIANT
-		variants = [control, int(high['variant'])]
-		labels = {control: 'no GFP', int(high['variant']):
-			'GFP %.0f%% of proteome' % (PERCENT * high['gfp_proteome_share'])}
+		variants = [control, int(showcase['variant'])]
+		labels = {control: 'no GFP', int(showcase['variant']):
+			'GFP %.0f%% of proteome' % (PERCENT * showcase['gfp_proteome_share'])}
 		colors = {control: style.COLORS['control'],
-			int(high['variant']): style.GFP_RAMP[3]}
+			int(showcase['variant']): style.GFP_RAMP[3]}
 
 		groups = self._groups(sim_data, data.gene)
 		mrna = gfp_paper_data.vector_profiles(data, 'rnap_mrna_tu', variants,
@@ -130,8 +130,8 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			script=__file__, batch=inputDir, sim_data_path=simDataFile,
 			n=int(min(len(p.per_lineage) for p in ribosomes.values())),
 			notes='Window-mean shares per surviving lineage, then mean with'
-				' t-based 95%% CI. High GFP = variant %d. %s.'
-				% (high['variant'], '; '.join(notes)),
+				' t-based 95%% CI. Showcase = variant %d. %s.'
+				% (showcase['variant'], '; '.join(notes)),
 			**data.provenance(variants))
 
 	@staticmethod

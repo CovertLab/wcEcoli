@@ -3,15 +3,16 @@ GFP made per cell per hour against GFP's share of the proteome.
 
 # Figure 6D
 
-One point per design, coloured by RBS strength, hollow where some lineages
-failed. GFP made per cell per hour is the protein copies a cell must make to
+One point per design, coloured by RBS strength, hollow where more than
+FAILED_LINEAGE_FRACTION of its lineages failed. GFP made per cell per hour is the protein copies a cell must make to
 hold its GFP level while growing: GFP monomers x (growth rate + GFP
 degradation rate), window means over surviving lineages. The gfp translation
 initiation rate is recorded in the sidecar as an independent check.
 
 The dashed curve is "share x growth": production proportional to GFP share
 times relative growth, with relative growth the straight-line fit of 2C
-(control included) and the one proportionality constant fitted by least
+(control and every design included, hollow or not) and the one
+proportionality constant fitted by least
 squares through the origin. Its peak is where more GFP per cell is outweighed
 by slower growth; the peak share is in the sidecar.
 
@@ -57,10 +58,9 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		initiated = designs['gfp_translation_per_s'].values * SECONDS_PER_HOUR
 
 		# share x growth: relative growth = a + b s (as 2C, control at 1)
-		complete = ~designs['failed'].values
-		fit_s = np.append(0.0, share[complete])
-		fit_g = np.append(1.0, designs['relative_growth_rate'].values[
-			complete])
+		# Fit on every design, as 2C; the hollow marking is display only.
+		fit_s = np.append(0.0, share)
+		fit_g = np.append(1.0, designs['relative_growth_rate'].values)
 		b, a = np.polyfit(fit_s, fit_g, 1) if fit_s.size >= 2 else (np.nan,
 			np.nan)
 		basis = share * (a + b * share)

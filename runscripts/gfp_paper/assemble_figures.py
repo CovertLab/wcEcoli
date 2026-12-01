@@ -20,8 +20,12 @@ Choosing between versions of a panel:
 	                         use a named part instead of the plain panel
 	--lineage 5A=v000005_s000003
 	                         which lineage to show for the one-lineage panels
-	                         (5A, 6A); otherwise the first one found is used
-	                         and the choice is reported
+	                         (5A, 6A). Without it, 6A shows 1B's
+	                         representative lineage (showcase design, median
+	                         growth) and 5A that of 5B's high-GFP design, read
+	                         from those panels' sidecars; failing that, the
+	                         first GFP lineage found. The choice is reported
+	                         either way
 Schematics and other hand-made panels are read from --schematics as
 Figure_<label>.svg (and .png for the raster outputs). A slot with no file
 gets a dashed placeholder box, so a figure can be assembled at any stage.
@@ -69,6 +73,14 @@ SCALE_WARN = (0.85, 1.15)
 SVG_NS = 'http://www.w3.org/2000/svg'
 XLINK_NS = 'http://www.w3.org/1999/xlink'
 LINEAGE_PANELS = {'5A', '6A'}
+# For each one-lineage panel, the panel whose sidecar names the representative
+# lineage it defaults to: 6A follows 1B (the showcase), 5A follows 5B (the
+# high-GFP design of the Figure 5 mechanism panels).
+REPRESENTATIVE_SOURCE = {'5A': '5B', '6A': '1B'}
+# 1B sidecars written before the 'representative' field existed say it in
+# their notes instead.
+REPRESENTATIVE_NOTE = re.compile(
+	r'Showcase = variant (\d+)\b.*?representative lineage seed (\d+)')
 
 
 # --------------------------------------------------------------------------
@@ -88,6 +100,35 @@ def read_manifest():
 				stem = stem[len(SCRIPT_PREFIX):]
 			out[row['panel']] = (row['kind'], stem)
 	return out
+
+
+def representative_lineage(manifest, dirs, source='1B'):
+	"""
+	The representative lineage a source panel recorded, as
+	'vNNNNNN_sNNNNNN', or None.
+
+	Read from the first panel directory with the source panel's sidecar: its
+	'representative' field, or for older 1B sidecars the notes.
+	"""
+	kind, stem = manifest.get(source, ('', ''))
+	if not stem:
+		return None
+	base = 'Figure_%s_%s' % (source, stem)
+	for d in dirs:
+		for name in (base, base + '_doubling_time'):
+			path = os.path.join(d, name + '.json')
+			if not os.path.exists(path):
+				continue
+			with open(path) as f:
+				sidecar = json.load(f)
+			rep = sidecar.get('representative')
+			if rep:
+				return 'v%06d_s%06d' % (rep['variant'], rep['seed'])
+			match = REPRESENTATIVE_NOTE.search(sidecar.get('notes') or '')
+			if match:
+				return 'v%06d_s%06d' % (int(match.group(1)),
+					int(match.group(2)))
+	return None
 
 
 def find(dirs, name, subdir=None):
@@ -122,12 +163,24 @@ def resolve(label, part, manifest, dirs, schematics, growth, lineages,
 				glob.glob(os.path.join(d, subdir, base + '_v*.svg'))})
 			if not found:
 				return None, None, base + ' (no lineage files)'
-			# A one-lineage panel shows induction, so never default to a no-GFP
-			# control lineage (variant 0) when a GFP lineage exists.
-			induced = [f for f in found if not f.startswith('v000000_')]
-			chosen = (induced or found)[0]
-			notes.append('%s: no --lineage given, used %s of %d' % (label,
-				chosen, len(found)))
+			# Default to the representative lineage of the panel this one
+			# follows (REPRESENTATIVE_SOURCE), so 6A shows 1B's cell and 5A
+			# a cell of Figure 5's design. Otherwise, since a one-lineage
+			# panel shows induction, never default to a no-GFP control
+			# lineage (variant 0) when a GFP lineage exists.
+			source = REPRESENTATIVE_SOURCE.get(label, '1B')
+			rep = representative_lineage(manifest, dirs, source)
+			if rep in found:
+				chosen = rep
+				notes.append('%s: no --lineage given, used %s\'s'
+					' representative %s' % (label, source, chosen))
+			else:
+				induced = [f for f in found if not f.startswith('v000000_')]
+				chosen = (induced or found)[0]
+				notes.append('%s: no --lineage given and no %s representative'
+					' %s; used %s of %d. Pass --lineage to choose' % (label,
+					source, 'found' if rep is None else '%s among them' % rep,
+					chosen, len(found)))
 		part = chosen if part is None else '%s_%s' % (chosen, part)
 	names = []
 	want = base if not part else '%s_%s' % (base, part)

@@ -12,9 +12,10 @@ gfp). Each cycle is split into N_POINTS equal fractions and averaged within
 each, so lineages line up generation by generation. The dashed line is
 induction.
 
-The representative lineage is the surviving lineage whose window-mean growth,
-relative to its seed-matched control, is closest to the median of all
-surviving lineages: typical rather than chosen by eye.
+The representative lineage (gfp_paper_data.representative_seed) is the
+surviving lineage whose window-mean growth, relative to its seed-matched
+control, is closest to the median of all surviving lineages: typical rather
+than chosen by eye. It is recorded in the sidecar, and 6A shows the same one.
 
 Divergence bar (fixed before the data, see gfp_paper_style.paired_divergence):
 per generation, each seed's cycle growth with GFP minus the same seed's
@@ -57,14 +58,8 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		control = gfp_paper_data.CONTROL_VARIANT
 		traces = gfp_paper_data.cycle_traces(data, [control, design],
 			plotOutDir, self.cpus, n_points=N_POINTS, series=SERIES)
-		lineages = data.lineages[data.lineages['variant'] == design]
-		alive = lineages[lineages['survived']
-			& np.isfinite(lineages['relative_growth_rate'])]
-		if alive.empty:
-			alive = lineages[lineages['survived']]
-		median = alive['relative_growth_rate'].median()
-		representative = int(alive.loc[(alive['relative_growth_rate']
-			- median).abs().idxmin(), 'seed']) if len(alive) else None
+		representative = gfp_paper_data.representative_seed(data.lineages,
+			design)
 
 		for part, column, ylabel in (
 				(None, 'growth_rate_per_h', 'growth rate\n(1/h)'),
@@ -175,6 +170,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 				' representative lineage seed %s. %d within-cycle bins. %s'
 				% (design, showcase['gfp_proteome_share'], representative,
 				N_POINTS, test_note),
+			representative={'variant': design, 'seed': representative},
 			**data.provenance([control_id, design]))
 
 	@staticmethod

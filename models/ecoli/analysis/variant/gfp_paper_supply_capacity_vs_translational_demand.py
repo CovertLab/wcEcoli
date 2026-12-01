@@ -5,7 +5,8 @@ acids, relative to no GFP.
 # Figure 4G
 
 One point per design against GFP share, window means over surviving
-lineages, hollow where some lineages failed; the no-GFP control sits at 1:
+lineages, hollow where more than FAILED_LINEAGE_FRACTION failed; the no-GFP
+control sits at 1:
 	enzyme supply capacity   median over the kcat-bounded enzymes of
 	                         concentration over the control's (as 4B, 4C);
 	                         a kcat bound scales with concentration, so this

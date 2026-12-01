@@ -30,6 +30,13 @@ ANALYSIS_LAST_GEN = 23                    # inclusive
 MIN_CELL_INDEX = ANALYSIS_FIRST_GEN
 MAX_CELL_INDEX = ANALYSIS_LAST_GEN + 1
 
+# A design is marked (hollow point, hatched cell) only when it lost more than
+# this fraction of its lineages. At 35 seeds that is 2 or more lost, so one
+# isolated crash is not drawn as instability; at 5 seeds any loss (20%) is
+# marked. Marking is display only: means and fits use every design's
+# surviving lineages either way. Every loss is still counted in the sidecars.
+FAILED_LINEAGE_FRACTION = 0.05
+
 # Main grid (batch B1). Expression factors are log10 multipliers; the variant
 # file raises 10 ** (factor - 1). The first entry must be 0, which is the
 # no-GFP control. 8.33 and 8.66 split the one step over which transcription
@@ -158,18 +165,21 @@ def rbs_label(translation_efficiency: float) -> str:
 RBS_LINES_RNAP_SPACING: Sequence[float] = (0.1, 5, 10)        # 3D
 RBS_LINES_RIBOSOME: Sequence[float] = (1, 5, 10, 20)          # 3E, 3F
 
-# Figure 3A compares the control's transcriptome with the design whose mean
-# GFP proteome share is closest to this, among designs with survivors.
-TRANSCRIPTOME_TARGET_PROTEOME_SHARE = 0.35
+# Figure 3A compares the control's transcriptome with the showcase design,
+# like the other single-design panels: TRANSCRIPTOME_TARGET_PROTEOME_SHARE is
+# set equal to SHOWCASE_PROTEOME_SHARE below.
 
 # Figure 5A shows one lineage from four wildtype generations before induction
 # to the end of the run, so the pre-induction rhythm is visible for contrast.
 REPLICATION_TIMELINE_FIRST_GEN = NEW_GENE_INDUCTION_GEN - 4
 REPLICATION_TIMELINE_LAST_GEN = ANALYSIS_LAST_GEN
 
-# Figure 5: "GFP 14%" and "GFP 35%" are the designs whose mean GFP proteome
-# share is nearest these, among designs with surviving lineages.
-FIG5_PROTEOME_SHARES: Sequence[float] = (0.14, 0.35)
+# Two-level comparisons (2F, 5F) show the designs whose mean GFP proteome
+# share is nearest these, among designs with surviving lineages: the showcase
+# (20%) and a high level (35%). The Figure 5 mechanism panels (5B, 5D, 5E, 5G,
+# 5H, and the 5A lineage) use the high level, where the dosage signals are
+# strongest. Changed from (0.14, 0.35) on 2026-12-01 (decision D3).
+FIG5_PROTEOME_SHARES: Sequence[float] = (0.20, 0.35)
 
 # Figure 5D windows around each replication initiation, in minutes. The pre
 # window ends 0.3 min before the event and each post window starts 0.3 min
@@ -195,9 +205,14 @@ TERMINUS_MIN_FRACTION = 0.90
 # When D4 is decided, drop one version in every script at once.
 DOUBLING_TIME_PART = 'doubling_time'
 
-# The showcase design for Figure 1 (decision D3): the design whose mean GFP
-# proteome share is nearest this, among designs with surviving lineages.
-SHOWCASE_PROTEOME_SHARE = 0.35
+# The showcase design (decision D3) for the single-design panels (1B, 1C, 1E,
+# 2E, 2G, 3A, 4A, 4B, 6A, 6C): the design whose mean GFP proteome share is
+# nearest this, among designs with surviving lineages. 20% rather than 35%
+# (2026-12-01): every B2 lineage survived there, and GFP translation stays well
+# below the ribosome crowding cap (peak load 0.50x, against 1.005x at 35%),
+# while growth still falls by a quarter.
+SHOWCASE_PROTEOME_SHARE = 0.20
+TRANSCRIPTOME_TARGET_PROTEOME_SHARE = SHOWCASE_PROTEOME_SHARE
 
 # Figure 4. The metabolic enzymes followed are the catalysts with a kcat
 # estimate under this estimator: the enzymes a kcat bound can act on. It must
