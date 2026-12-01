@@ -2212,7 +2212,13 @@ def amino_acid_synthesis_jit(counts_per_aa_fwd, counts_per_aa_rev, aa_conc,
 	aa_upstream_kms, aa_kis, aa_reverse_kms, 
 	aa_degradation_kms, aa_forward_stoich, aa_kcats_fwd,
 	aa_reverse_stoich, aa_kcats_rev):
-	km_saturation = np_prod(1 / (1 + aa_upstream_kms / aa_conc), axis=1)
+	# An upstream KM of 0 means that amino acid is not upstream of the
+	# pathway. So, set its ratio to 0 explicitly so that at an amino acid
+	# count of 0 the division is not 0/0. Previously, 0/0 made every pathway
+	# rate NaN and stopped the charging ODE solver (specifically an issue in
+	# acetate sims, where the Glu count reached 0).
+	upstream_ratio = np.where(aa_upstream_kms == 0, 0., aa_upstream_kms / aa_conc)
+	km_saturation = np_prod(1 / (1 + upstream_ratio), axis=1)
 
 	# Determine saturation fraction for reactions
 	forward_fraction = 1 / (1 + aa_conc / aa_kis) * km_saturation
