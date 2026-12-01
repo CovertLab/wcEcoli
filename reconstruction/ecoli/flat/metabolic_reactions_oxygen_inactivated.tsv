@@ -3,9 +3,13 @@
 # OXYGEN-MOLECULE[p] is in the unconstrained imports, whatever the catalyst
 # count. Bounds in anaerobic media are unchanged.
 #
-# This stands in for regulation the model does not produce currently: the catalysts below
-# are inherited from initial counts or made from rare basal-rate transcripts in
-# aerobic cells, and because catalyzed bounds are only on (any copy) or off (no
-# copy), a few copies allow unlimited flux.
+# This stands in for regulation and oxygen inactivation the model does not
+# produce currently. Catalyzed bounds are only on (any copy) or off (no copy),
+# so a few copies allow unlimited flux. DcuC copies in aerobic cells are
+# inherited from initial counts or made from rare basal-rate transcripts. PFL
+# protein is made aerobically, but its active glycyl-radical form (not modeled) is destroyed
+# by O2 (see comments for specific sources).
 "reaction_id"	"_comments"
 "TRANS-RXN-300"	"DcuC succinate efflux (succinate + 3 H+, cytosol to periplasm). DcuC is produced only under anaerobic conditions (Unden et al. 2016 EcoSal Plus, PMC11575717) and is not required for C4-dicarboxylate uptake in aerobic growth (Zientz et al. 1996). EcoCyc's dcuC page (as of 11/29/26) shows that dcuC is expressed under anaerobic conditions and repressed by O2, with anaerobic induction mainly by FNR and some contribution from ArcA (Zientz et al. 1999). In anaerobically grown cells, uptake, efflux and exchange by the anaerobic Dcu carriers (studied before DcuC was identified) required FNR and were repressed by O2; uptake and efflux fell to 25% or less after growth with O2. Efflux was an electrogenic H+/succinate symport, described as the mirror image of uptake (for which at least 3 H+ per divalent substrate were inferred from charge). It was nearly completely inhibited when cells were energized with glucose and was maximal only after the proton motive force was dissipated (Engel, Kraemer and Unden 1994). Any aerobic copies pair with DctA uptake (succinate + 2 H+; Gutowski and Rosenberg 1975) to export one net proton per turn, which ATP synthase converts to free ATP because the FBA has no membrane-potential term."
+"PYRUVFORMLY-RXN"	"This row is the pyruvate formate-lyase (PFL) reaction, catalyzed by PflB and TdcE (set in metabolic_reactions_modified.tsv). PFL is active only in its glycyl-radical form (radical at Gly734), and oxygen destroys the radical and cleaves the protein chain (Wagner et al. 1992). The radical is introduced only anaerobically, by the PFL-activating enzyme, and as cells move to aerobic growth PFL is converted back to its radical-free, inactive form (Sawers and Watson 1998). TdcE is also a glycyl-radical enzyme, activated by the same activating enzyme and fragmented by oxygen in the same way (Hesslinger, Fairhurst and Sawers 1998). So enzyme presence does not imply activity when oxygen is available, and the reaction is blocked aerobically."
+"KETOBUTFORMLY-RXN"	"This row is the 2-ketobutyrate formate-lyase reaction, catalyzed by the same enzymes as PYRUVFORMLY-RXN (PflB and TdcE). Both are glycyl-radical enzymes that are activated only anaerobically and inactivated by oxygen, so the same sources and reasoning apply as in the PYRUVFORMLY-RXN row (Wagner et al. 1992; Sawers and Watson 1998; Hesslinger, Fairhurst and Sawers 1998)."
