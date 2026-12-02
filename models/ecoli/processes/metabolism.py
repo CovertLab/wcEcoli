@@ -71,6 +71,25 @@ OVERDRAW_MIN_COUNTS = 10
 OVERDRAW_WARNING_FRACTION = 1e-3
 OVERDRAW_FATAL_FRACTION = 1e-2
 
+# Setting the option below to True charges growth-associated maintenance
+# (GAM) on dry-mass gain only. With it off, the FBA's GAM term charges darkATP
+# (the part of GAM not already paid explicitly by translation, i.e. tRNA
+# charging and elongation GTP usage) x cell_dry_mass_fraction for every unit
+# of mass the cell exchanges, water included. That works fine as long as new
+# mass really is ~70% water since the cell_dry_mass_fraction is fixed to 0.3,
+# but nothing forces that to be the cell's actual dry mass fraction, so
+# when the FBA is short on ATP it can dodge part of the charge by
+# importing less water, or even exporting it. In some sims, succinate
+# cells dropped to about 48% water (dry/total 0.50-0.56), and acetate
+# cells exported water until they ran out (dry/total 0.99) and crashed.
+# Real cells don't spend ATP to take up water, so they can't save ATP by
+# skipping it, and GAM is defined per gram of dry weight (Feist 2007). With
+# this on, the FBA's own GAM coefficient is set to 0, and the same darkATP
+# (per dry mass) is instead charged as a fixed ATP demand on the previous
+# step's measured dry-mass change (floored at zero, so a step where dry mass
+# falls is charged nothing; the first step uses the expected gain at the
+# medium's doubling time), added to the NGAM reaction.
+GAM_ON_DRY_MASS = True
 
 class InvalidFBASolutionError(Exception):
 	pass
@@ -269,8 +288,20 @@ class Metabolism(wholecell.processes.process.Process):
 			coefficient, current_media_id, unconstrained, constrained, conc_updates, aa_uptake_package)
 
 		## Set reaction limits for maintenance and catalysts present
+		## Dry-mass gain for growth-associated maintenance: the previous
+		## step's gain, or the expected gain at the medium's doubling time on
+		## the first step. A step that lost dry mass is charged nothing,
+		## since a negative charge would make the NGAM lower bound negative.
+		dry_mass_growth = self.readFromListener('Mass', 'growth')
+		if np.isfinite(dry_mass_growth):
+			dry_mass_growth = max(dry_mass_growth, 0.) * units.fg
+		else:
+			dry_mass_growth = dry_mass * (2**(time_step / doubling_time) - 1)
+		gam_atp = (self.model.dark_atp * dry_mass_growth * self.nAvogadro
+			* counts_to_molar).asNumber(CONC_UNITS) if GAM_ON_DRY_MASS else 0.
 		self.model.set_reaction_bounds(catalyst_counts, counts_to_molar,
-			coefficient, translation_gtp, oxygen_available=OXYGEN_ID in unconstrained)
+			coefficient, translation_gtp, oxygen_available=OXYGEN_ID in unconstrained,
+			gam_atp=gam_atp)
 
 		## Constrain reactions based on targets
 		targets, upper_targets, lower_targets = self.model.set_reaction_targets(kinetic_enzyme_counts,
@@ -434,6 +465,9 @@ class FluxBalanceAnalysisModel(object):
 		# Load constants
 		self.ngam = constants.non_growth_associated_maintenance
 		gam = constants.darkATP * mass.cell_dry_mass_fraction
+		self.dark_atp = constants.darkATP  # per dry mass
+		if GAM_ON_DRY_MASS:
+			gam = 0 * gam  # charged in set_reaction_bounds from dry-mass gain
 
 		self.exchange_constraints = metabolism.exchange_constraints
 
@@ -622,7 +656,7 @@ class FluxBalanceAnalysisModel(object):
 			self.fba.setExternalMoleculeLevels(levels, molecules=molecules, force=force, allow_export=True)
 
 	def set_reaction_bounds(self, catalyst_counts, counts_to_molar, coefficient,
-			gtp_to_hydrolyze, oxygen_available=False):
+			gtp_to_hydrolyze, oxygen_available=False, gam_atp=0.):
 		"""
 		Set reaction bounds for constrained reactions in the FBA object.
 
@@ -635,11 +669,13 @@ class FluxBalanceAnalysisModel(object):
 				account for consumption in translation
 			oxygen_available (bool): if True, reactions listed in
 				metabolic_reactions_oxygen_inactivated.tsv get an upper bound of 0
+			gam_atp (float): growth-associated maintenance ATP for this step
+				(CONC_UNITS), added to the fixed NGAM flux when GAM_ON_DRY_MASS
 		"""
 
 		# Maintenance reactions
 		## Calculate new NGAM
-		flux = (self.ngam * coefficient).asNumber(CONC_UNITS)
+		flux = (self.ngam * coefficient).asNumber(CONC_UNITS) + gam_atp
 		self.fba.setReactionFluxBounds(
 			self.fba._reactionID_NGAM,
 			lowerBounds=flux, upperBounds=flux,
