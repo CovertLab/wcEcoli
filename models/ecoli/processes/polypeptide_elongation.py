@@ -25,6 +25,14 @@ CONC_UNITS = units.umol / units.L
 REMOVED_FROM_CHARGING = {'L-SELENOCYSTEINE[c]'}
 
 
+# Cap new tRNA charging in SteadyStateElongationModel.evolve by the ATP (and
+# any other non-amino-acid reactant) allocated to this process, and limit the
+# amino acids passed to elongation so that re-charging the tRNAs used this step
+# also fits in that allocation. Without it, charging is set by amino acids and
+# uncharged tRNA alone and can use more ATP than the partition gave the process.
+CAP_CHARGING_BY_ALLOCATION = True
+
+
 class PolypeptideElongation(wholecell.processes.process.Process):
 	""" PolypeptideElongation """
 
@@ -396,6 +404,16 @@ class SteadyStateElongationModel(TranslationSupplyElongationModel):
 			mol not in set(self.aaNames)
 			for mol in self.charging_molecule_names
 			])
+		# Charging molecules shared by all charging reactions (ATP, AMP, PPi),
+		# as opposed to the amino acids and the tRNA species, which each
+		# take part in only some of the reactions:
+		trna_names = set(self.uncharged_trna_names) | set(self.charged_trna_names)
+		self.charging_cofactors = np.array([
+			mol not in set(self.aaNames) and mol not in trna_names
+			for mol in self.charging_molecule_names
+			])
+		self.cofactor_use_per_reaction = -np.fmin(
+			self.charging_stoich_matrix[self.charging_cofactors], 0).max(axis=1)
 
 		# Create views for tRNA charging molecules
 		self.uncharged_trna = self.process.bulkMoleculesView(self.uncharged_trna_names)
@@ -590,6 +608,16 @@ class SteadyStateElongationModel(TranslationSupplyElongationModel):
 		aa_from_uncharging[self.charging_molecules_not_aa] = 0
 		requested_molecules = -np.dot(self.charging_stoich_matrix, total_charging_reactions) - aa_from_uncharging
 		requested_molecules[requested_molecules < 0] = 0
+		if CAP_CHARGING_BY_ALLOCATION:
+			# Request cofactors (ATP) for the most charging reactions evolve()
+			# can run, i.e. one per AA added to peptides (at most
+			# aa_counts_for_translation) plus one per newly charged tRNA (at most
+			# uncharged_trna_request). The allocation cap in evolve() then binds
+			# only when the partition gives less than this.
+			max_charging_reactions = (np.ceil(aa_counts_for_translation).sum()
+				+ uncharged_trna_request.sum())
+			requested_molecules[self.charging_cofactors] = (
+				self.cofactor_use_per_reaction * max_charging_reactions)
 		self.charging_molecules.requestIs(requested_molecules)
 
 		# Request charged tRNA that will become uncharged
@@ -625,7 +653,42 @@ class SteadyStateElongationModel(TranslationSupplyElongationModel):
 
 	def final_amino_acids(self, total_aa_counts):
 		charged_counts_to_uncharge = self.process.aa_from_trna @ self.charged_trna.counts()
-		return np.fmin(total_aa_counts + charged_counts_to_uncharge, self.aa_counts_for_translation)
+		aa_counts = np.fmin(total_aa_counts + charged_counts_to_uncharge, self.aa_counts_for_translation)
+		if CAP_CHARGING_BY_ALLOCATION:
+			aa_counts = self.limit_translation_by_cofactors(aa_counts, charged_counts_to_uncharge)
+		return aa_counts
+
+	def limit_translation_by_cofactors(self, aa_counts, charged_counts_to_uncharge):
+		'''
+		Limits the amino acids passed to elongation so that re-charging the
+		tRNAs used in this step (charged_and_elongated in evolve()) fits within
+		the cofactors (ATP) allocated to this process. Amino acids delivered by
+		tRNA that were already charged at the start of the step need no
+		cofactors and are not limited.
+
+		Inputs:
+			aa_counts (array of floats) - amino acids available to elongation
+			charged_counts_to_uncharge (array of ints) - charged tRNA allocated
+				to this process, per amino acid
+
+		Returns:
+			array of floats - amino acids available to elongation after the limit
+		'''
+		needs_charging = np.fmax(aa_counts - charged_counts_to_uncharge, 0)
+		precharged = aa_counts - needs_charging
+
+		per_reaction = self.cofactor_use_per_reaction
+		needed = per_reaction > 0
+		available = self.charging_molecules.counts()[self.charging_cofactors]
+		max_recharging = np.floor(np.min(available[needed] / per_reaction[needed]))
+
+		translation_capped = 0.
+		if needs_charging.sum() > max_recharging:
+			scaled = np.floor(needs_charging * max_recharging / needs_charging.sum())
+			translation_capped = float(needs_charging.sum() - scaled.sum())
+			aa_counts = precharged + scaled
+		self.process.writeToListener('GrowthLimits', 'translation_capped', translation_capped)
+		return aa_counts
 
 	def evolve(self, total_aa_counts, aas_used, next_amino_acid_count, nElongations, nInitialized):
 		# Get tRNA counts
@@ -640,13 +703,31 @@ class SteadyStateElongationModel(TranslationSupplyElongationModel):
 		n_aa_charged = np.fmin(aa_for_charging, np.dot(self.process.aa_from_trna, np.fmin(self.uncharged_trna_to_charge, uncharged_trna)))
 		n_uncharged_per_aa = aas_used - charged_and_elongated_per_aa
 
-		## Calculate changes in tRNA based on limitations
-		n_trna_charged = self.distribution_from_aa(n_aa_charged, uncharged_trna, True)
-		n_trna_uncharged = self.distribution_from_aa(n_uncharged_per_aa, charged_trna, True)
-
 		## Determine reactions that are charged and elongated in same time step without changing
 		## charged or uncharged counts
 		charged_and_elongated = self.distribution_from_aa(charged_and_elongated_per_aa, total_trna)
+
+		## Limit new charging to the non-amino-acid reactants (ATP) allocated
+		## to this process, as the ppGpp reactions are limited below. The
+		## reactions for amino acids already added to peptides this step are
+		## not limited. Each charging reaction uses the same amount of each
+		## of these reactants (one ATP).
+		charging_capped = 0.
+		if CAP_CHARGING_BY_ALLOCATION:
+			per_reaction = self.cofactor_use_per_reaction
+			needed = per_reaction > 0
+			available = self.charging_molecules.counts()[self.charging_cofactors]
+			headroom = np.fmax(available - per_reaction * charged_and_elongated.sum(), 0)
+			max_new_charging = np.floor(np.min(headroom[needed] / per_reaction[needed]))
+			if n_aa_charged.sum() > max_new_charging:
+				capped_n_aa_charged = np.floor(n_aa_charged * max_new_charging / n_aa_charged.sum())
+				charging_capped = float(n_aa_charged.sum() - capped_n_aa_charged.sum())
+				n_aa_charged = capped_n_aa_charged
+		self.process.writeToListener('GrowthLimits', 'charging_capped', charging_capped)
+
+		## Calculate changes in tRNA based on limitations
+		n_trna_charged = self.distribution_from_aa(n_aa_charged, uncharged_trna, True)
+		n_trna_uncharged = self.distribution_from_aa(n_uncharged_per_aa, charged_trna, True)
 
 		## Determine total number of reactions that occur
 		total_uncharging_reactions = charged_and_elongated + n_trna_uncharged

@@ -92,6 +92,8 @@ class GrowthLimits(wholecell.listeners.listener.Listener):
 
 		self.aaCountDiff = np.zeros(n_aa, np.float64)
 		self.trnaCharged = np.zeros(n_aa, np.float64)
+		self.charging_capped = 0.
+		self.translation_capped = 0.
 
 	def update(self):
 		pass
@@ -183,4 +185,6 @@ class GrowthLimits(wholecell.listeners.listener.Listener):
 			aa_in_media = self.aa_in_media,
 			aaCountDiff = self.aaCountDiff,
 			trnaCharged = self.trnaCharged,
+			charging_capped = self.charging_capped,
+			translation_capped = self.translation_capped,
 			)
