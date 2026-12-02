@@ -21,7 +21,6 @@
 "CPLX0-7879_RXN"	"Consumes rpsJ and prevents formation of some ribosomes"
 "CPLX0-7885_RXN"	"Subunits MONOMER0-4195 and MONOMER0-4196 missing from model"
 "ENTMULTI-CPLX_RXN"	"Subunits ENTB-CPLX and ENTF-PANT are not proteins"
-"GCVMULTI-CPLX_RXN"	"Subunit LIPOYL-GCVH missing from model"
 "NQOR-CPLX_RXN"	"Subunit NQOR-MONOMER missing from model"
 "PHOSPHASERDECARB-DIMER_RXN"	"Subunits PHOSPHASERDECARB-ALPHA-MONOMER and PHOSPHASERDECARB-BETA-MONOMER missing from model"
 "SAMDECARB-CPLX_RXN"	"Subunits SAMDC-ALPHA-MONOMER and SAMDC-BETA-MONOMER missing from model"
