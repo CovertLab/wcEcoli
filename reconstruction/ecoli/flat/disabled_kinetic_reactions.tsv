@@ -1,4 +1,4 @@
-"disabled reaction"
+"disabled reaction"	"_comments"
 "ALANINE--TRNA-LIGASE-RXN-ALA-tRNAs/L-ALPHA-ALANINE/ATP/PROTON//Charged-ALA-tRNAs/AMP/PPI.64."
 "ARGININE--TRNA-LIGASE-RXN-ARG-tRNAs/ARG/ATP/PROTON//Charged-ARG-tRNAs/AMP/PPI.52."
 "ASPARAGINE--TRNA-LIGASE-RXN-ASN-tRNAs/ASN/ATP/PROTON//Charged-ASN-tRNAs/AMP/PPI.52."
@@ -19,3 +19,4 @@
 "VALINE--TRNA-LIGASE-RXN-VAL-tRNAs/VAL/ATP/PROTON//Charged-VAL-tRNAs/AMP/PPI.52."
 "GLURS-RXN-GLT-tRNAs/GLT/ATP/PROTON//Charged-GLT-tRNAs/AMP/PPI.52."
 "GLUTRNAREDUCT-RXN-GLUTAMATE-1-SEMIALDEHYDE/GLT-tRNAs/NADP//Charged-GLT-tRNAs/NADPH.65."
+"NADH-DEHYDROG-A-RXN-NADH/UBIQUINONE-8/PROTON//NAD/CPD-9956/PROTON.46."	"The NDH-1 (complex I) forward target is about 400-fold below the NADH oxidation the FBA needs in the sim. Its kcat (26/s) was measured as NADH:decyl-ubiquinone activity of purified complex I reconstituted in lipids, at pH 6.0 and 30 C (Morina et al. 2011), and those conditions might not be representative of the true biology/model environment. With the target active, the solver moves NADH to ubiquinone through routes that don't pump protons: NQOR (NQOR-RXN-UBIQUINONE-8/NADH/PROTON//CPD-9956/NAD.39.), or LdhA (DLACTDEHYDROGNAD-RXN, pyruvate + NADH -> D-lactate) followed by Dld (DLACTDEHYDROGFAD-RXN-D-LACTATE/UBIQUINONE-8//PYRUVATE/CPD-9956.42., D-lactate + ubiquinone -> pyruvate + ubiquinol), whose net effect is the same as NQOR. O2 uptake then rises from 18-20 to 27-32 mmol/gDCW/h. Note: the 2019 release-paper branch disabled the reverse direction instead (commit bcaad92c8, never merged, and that commit does not record why it was disabled). TODO (mia): instead of leaving NDH-1 unconstrained, consider splitting NADH oxidation between NDH-1 and NDH-2. The GAM and NGAM values the model uses were fitted by Feist et al. 2007 assuming a 1:1 NDH-1/NDH-2 split, so a split would keep ATP yield consistent with how those were fit."
