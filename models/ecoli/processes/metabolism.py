@@ -30,6 +30,28 @@ GDCW_BASIS = units.mmol / units.g / units.h
 OXYGEN_ID = 'OXYGEN-MOLECULE[p]'
 
 USE_KINETICS = True
+# TODO (mia): remove this once glutamate undersupply situation is solved.
+# Below is a (temporary) numerical safeguard that provides an upper limit on
+# GLT's homeostatic target, as a multiple of each condition's reference
+# concentration (concentrations_based_on_nutrients). The targets integrate
+# (supply - use) each step, so when FBA can't make enough GLT, the supply
+# estimate rises (because feedback inhibition relaxes) as the pool falls, and
+# thus, the target grows without bound (in some acetate sims the GLT target
+# went from 27 mM to over 6,000 mM). Because the homeostatic penalty is L1
+# and relative to the target, the penalty per missing molecule falls as the
+# target rises, so a larger target makes the solver more willing to sacrifice
+# GLT when it can't meet every demand (so it sort of works against its
+# intended effect in situations where the cell does not want to make GLT for
+# some reason or if it just cannot, because it might result in draining
+# whatever is left to support other targets faster). Only GLT is limited here
+# because other targets normally sit above 2x their reference in up to
+# 21% (basal) and 42% (succinate) of steps, so a shared limit would likely
+# change normal growth. For GLT, the updated target divided by its
+# reference concentration never exceeded 1.24 in any time step during
+# successful (i.e. looked healthy with consistent doubling times near each
+# conditions' respective ParCa DT target) basal and succinate sims, so the 1.5
+# used here was just chosen to sit slightly above that.
+AA_TARGET_MAX_FOLD = {'GLT[c]': 1.5}
 
 # A valid FBA solution never consumes more of a metabolite than is present, so
 # counts below zero after the update come only from solver tolerances and are
@@ -153,6 +175,7 @@ class Metabolism(wholecell.processes.process.Process):
 
 		# Molecules with concentration updates for listener
 		self.linked_metabolites = metabolism.concentration_updates.linked_metabolites
+		self.concentration_updates = metabolism.concentration_updates
 		doubling_time = self.nutrientToDoublingTime.get(
 			environment.current_media_id,
 			self.nutrientToDoublingTime["minimal"])
@@ -220,7 +243,10 @@ class Metabolism(wholecell.processes.process.Process):
 			conc_updates = self.model.getBiomassAsConcentrations(doubling_time, rp_ratio=rp_ratio)
 
 		if self.use_trna_charging:
-			conc_updates.update(self.update_amino_acid_targets(counts_to_molar))
+			reference_conc = self.concentration_updates.concentrations_based_on_nutrients(
+				imports=unconstrained.union(constrained), media_id=current_media_id,
+				conversion_units=CONC_UNITS)
+			conc_updates.update(self.update_amino_acid_targets(counts_to_molar, reference_conc))
 
 		## Converted from units to make reproduction from listener data
 		## accurate to model results (otherwise can have floating point diffs)
@@ -304,7 +330,7 @@ class Metabolism(wholecell.processes.process.Process):
 		self.writeToListener("EnzymeKinetics", "targetFluxesLower", lower_targets / time_step_unitless)
 		self.writeToListener("EnzymeKinetics", "targetAAConc", [self.aa_targets.get(id_, 0) for id_ in self.aa_names])
 
-	def update_amino_acid_targets(self, counts_to_molar):
+	def update_amino_acid_targets(self, counts_to_molar, reference_conc=None):
 		"""
 		Finds new amino acid concentration targets based on difference in supply
 		and number of amino acids used in polypeptide_elongation
@@ -312,6 +338,10 @@ class Metabolism(wholecell.processes.process.Process):
 		Args:
 			counts_to_molar (float with mol/volume units): conversion from counts
 				to molar for the current state of the cell
+			reference_conc (dict {AA name (str): conc (float in CONC_UNITS)}):
+				condition reference concentrations, where targets of amino acids in
+				AA_TARGET_MAX_FOLD are held at or below that multiple of their
+				reference (no limit if None)
 
 		Returns:
 			dict {AA name (str): AA conc (float with mol/volume units)}:
@@ -346,6 +376,12 @@ class Metabolism(wholecell.processes.process.Process):
 				if self.aa_targets[aa] < 0:
 					print(f'Warning: updated amino acid target for {aa} was negative - adjusted to be positive.')
 					self.aa_targets[aa] = 1
+				# Anti-windup: store the clamped value so the excess does not
+				# keep accumulating while the FBA falls short
+				if reference_conc is not None and aa in AA_TARGET_MAX_FOLD:
+					max_counts = (AA_TARGET_MAX_FOLD[aa] * reference_conc[aa]
+						/ counts_to_molar.asNumber(CONC_UNITS))
+					self.aa_targets[aa] = min(self.aa_targets[aa], max_counts)
 
 		# First time step of a simulation so set target to current counts to prevent
 		# concentration jumps between generations
