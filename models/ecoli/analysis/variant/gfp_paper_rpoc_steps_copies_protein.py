@@ -46,10 +46,13 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 
 		style.apply()
 		fig, ax = plt.subplots(figsize=style.panel_size('single', 0.7))
-		style.ratio_bars(ax, ['$\\it{rpoC}$\n%s' % label for label, _ in BARS],
+		# rpoC is named once, in the y label, so the bar labels stay short.
+		style.ratio_bars(ax, [label for label, _ in BARS],
 			[r['mean'] for r in ratios], [r['ci95'] for r in ratios],
 			style.COLORS['rnap'])
-		ax.set_ylabel('high GFP / no GFP')
+		# rpoC is the title, so the y label matches 5H.
+		ax.set_title('$\\it{rpoC}$', fontsize=style.FONT_SIZES['label'])
+		ax.set_ylabel('high / no GFP')
 
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),
 			script=__file__, batch=inputDir, sim_data_path=simDataFile,

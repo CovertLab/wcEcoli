@@ -18,8 +18,8 @@ Groups are defined at the transcription-unit level from sim_data flags:
 	                          TERMINUS_MIN_FRACTION, machinery excluded)
 RNAP and ribosomal-protein units can overlap where they share an operon.
 
-f under each label is the group's mean replichore fraction (0 = oriC). The
-right-hand column is each group's loss over the terminus group's loss.
+Two columns on the right: each group's loss over the terminus group's loss
+(× terminus), and f, the group's mean replichore fraction (0 = oriC).
 The GFP row's f follows the insertion site, so it moves with INSERTION_POS.
 
 The supporting claim: machinery genes sit near oriC, so they lose the most
@@ -110,13 +110,19 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 				xytext=(28, 0), textcoords='offset points', va='center',
 				ha='right', fontsize=style.FONT_SIZES['annotation'],
 				color=style.INK)
-		ax.annotate('× terminus', xy=(1.0, 1.0),
-			xycoords='axes fraction', xytext=(28, 4),
-			textcoords='offset points', ha='right', va='bottom',
-			fontsize=style.FONT_SIZES['annotation'], color=style.INK)
+			# The replichore position gets its own column, so the group
+			# labels stay on one line.
+			ax.annotate('%.2f' % r['f'], xy=(1.0, yi),
+				xycoords=('axes fraction', 'data'), xytext=(50, 0),
+				textcoords='offset points', va='center', ha='right',
+				fontsize=style.FONT_SIZES['annotation'], color=style.INK)
+		for text, offset in (('× terminus', 28), ('f', 50)):
+			ax.annotate(text, xy=(1.0, 1.0), xycoords='axes fraction',
+				xytext=(offset, 4), textcoords='offset points', ha='right',
+				va='bottom', fontsize=style.FONT_SIZES['annotation'],
+				color=style.INK)
 		ax.set_yticks(y)
-		ax.set_yticklabels(['%s\nf = %.3f' % (r['label'], r['f'])
-			for r in rows])
+		ax.set_yticklabels([r['label'] for r in rows])
 		ax.tick_params(axis='y', length=0)
 		ax.spines['left'].set_visible(False)
 		ax.set_xlim(0, max(30, PERCENT * max(

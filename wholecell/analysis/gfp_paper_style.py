@@ -35,7 +35,7 @@ import platform
 import subprocess
 import sys
 from datetime import datetime, timezone
-from typing import Dict, Optional, Sequence, Union
+from typing import Dict, List, Optional, Sequence, Union
 
 import numpy as np
 
@@ -416,7 +416,9 @@ def gene_share_scatter(ax, x, y, is_ribosomal_protein, is_rnap, is_new_gene,
 	ax.set_xlim(floor, 1)
 	ax.set_ylim(floor, 1)
 	ax.set_aspect('equal')
-	ax.legend(loc='upper left', handletextpad=0.3)
+	# Under the panel: inside the square axes it covers part of the gene
+	# cloud, which fills different corners in different batches.
+	legend_below(ax.figure, *ax.get_legend_handles_labels())
 	return {'shown': int(keep.sum()), 'at_floor': int(at_floor.sum()),
 		'omitted': int((~keep).sum())}
 
@@ -808,6 +810,8 @@ def save_panel(fig, plot_out_dir: str, name: str, script: Optional[str] = None,
 	if box is not None:
 		fig.set_size_inches(box[0] / MM_PER_INCH, box[1] / MM_PER_INCH)
 		saved_size_mm = [round(box[0], 2), round(box[1], 2)]
+	_fit_ylabels(fig)
+	_fit_xticklabels(fig)
 	_warn_long_labels(fig, name)
 	out_dir = panel_dir(plot_out_dir)
 	if subdir:
@@ -845,6 +849,109 @@ def save_panel(fig, plot_out_dir: str, name: str, script: Optional[str] = None,
 		import matplotlib.pyplot as plt
 		plt.close(fig)
 	return out_dir
+
+
+def _break_text(text: str, n_lines: int) -> str:
+	"""
+	Rebreak text into n_lines lines at spaces, keeping the longest line as
+	short as possible (ties go to the earliest breaks).
+	"""
+	from itertools import combinations
+	words = text.replace('\n', ' ').split()
+	if len(words) < n_lines:
+		return text
+	best: List[str] = words
+	best_len: Optional[int] = None
+	for cuts in combinations(range(1, len(words)), n_lines - 1):
+		bounds = (0,) + cuts + (len(words),)
+		lines = [' '.join(words[a:b]) for a, b in zip(bounds, bounds[1:])]
+		longest = max(len(line) for line in lines)
+		if best_len is None or longest < best_len:
+			best, best_len = lines, longest
+	return '\n'.join(best)
+
+
+def _fit_ylabels(fig, max_lines: int = 3, min_size: float = 6.0) -> None:
+	"""
+	Make every y label fit the height of its axes at the panel's final size.
+
+	A rotated label taller than its axes is first rebroken onto more lines
+	(up to max_lines), then shrunk a point at a time down to min_size; a
+	horizontal one is only shrunk. Stacked
+	multi-axes panels have their y labels aligned afterwards. Labels that
+	still do not fit are left for _warn_long_labels to report.
+	"""
+	def too_tall(ax, renderer):
+		return (ax.yaxis.label.get_window_extent(renderer).height
+			> 1.0 * ax.bbox.height)
+
+	fig.canvas.draw()
+	renderer = fig.canvas.get_renderer()
+	for ax in fig.axes:
+		label = ax.yaxis.label
+		text = label.get_text()
+		if not text or not too_tall(ax, renderer):
+			continue
+		lines = text.count('\n') + 1
+		# More lines only help a rotated label; a horizontal one just shrinks.
+		horizontal = label.get_rotation() % 180 == 0
+		while (not horizontal and too_tall(ax, renderer)
+				and lines < max_lines):
+			lines += 1
+			label.set_text(_break_text(text, lines))
+			fig.canvas.draw()
+		while too_tall(ax, renderer) and label.get_fontsize() > min_size:
+			label.set_fontsize(label.get_fontsize() - 1)
+			fig.canvas.draw()
+	if len(fig.axes) > 1:
+		fig.align_ylabels()
+
+
+def _fit_xticklabels(fig, min_size: float = 6.0, gap_pt: float = 2.0
+		) -> None:
+	"""
+	Keep neighbouring x tick labels from running into each other.
+
+	Category labels (bar charts) that overlap are shrunk a point at a time
+	down to min_size, then, if they still overlap, rotated 30 degrees.
+	Numeric axes are left alone, since their ticks can be thinned instead.
+	"""
+	def overlapping(labels, renderer):
+		boxes = sorted((t.get_window_extent(renderer) for t in labels
+			if t.get_text() and t.get_visible()), key=lambda b: b.x0)
+		gap = gap_pt * fig.dpi / 72.0
+		return any(a.x1 + gap > b.x0 for a, b in zip(boxes, boxes[1:]))
+
+	fig.canvas.draw()
+	renderer = fig.canvas.get_renderer()
+	for ax in fig.axes:
+		labels = ax.get_xticklabels()
+		texts = [t.get_text() for t in labels if t.get_text()]
+		if len(texts) < 2 or all(_is_number(t) for t in texts):
+			continue
+		if not overlapping(labels, renderer):
+			continue
+		size = labels[0].get_fontsize()
+		while overlapping(labels, renderer) and size > min_size:
+			size -= 1
+			for t in labels:
+				t.set_fontsize(size)
+			fig.canvas.draw()
+		if overlapping(labels, renderer):
+			for t in labels:
+				t.set_rotation(30)
+				t.set_horizontalalignment('right')
+				t.set_rotation_mode('anchor')
+			fig.canvas.draw()
+
+
+def _is_number(text: str) -> bool:
+	"""Whether a tick label is a number (minus signs and commas allowed)."""
+	try:
+		float(text.replace('\u2212', '-').replace(',', '').strip('$'))
+		return True
+	except ValueError:
+		return False
 
 
 def _warn_long_labels(fig, name: str) -> None:

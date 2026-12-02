@@ -86,24 +86,32 @@ class Plot(multigenAnalysisPlot.MultigenAnalysisPlot):
 			for ax in axes:
 				ax.axvline(hours(induction), color=style.INK_MUTED,
 					linestyle=(0, (4, 3)), linewidth=0.8)
+			# Above the top axes, so it never sits on the trace.
 			share_ax.annotate('induction', xy=(hours(induction), 1),
-				xycoords=('data', 'axes fraction'), xytext=(3, -2),
-				textcoords='offset points', va='top',
+				xycoords=('data', 'axes fraction'), xytext=(0, 2),
+				textcoords='offset points', ha='center', va='bottom',
+				annotation_clip=False,
 				fontsize=style.FONT_SIZES['annotation'],
 				color=style.INK_MUTED)
 
-		share_ax.set_ylabel('GFP share of\nproteome (%)')
+		# Horizontal labels, as in 6A: the stacked axes are too short for
+		# rotated ones at print size.
+		horizontal = dict(rotation=0, ha='right', va='center')
+		share_ax.set_ylabel('GFP share of\nproteome (%)', **horizontal)
 		share_ax.set_ylim(bottom=0)
-		mass_ax.set_ylabel('cell mass (fg)')
+		mass_ax.set_ylabel('cell mass\n(fg)', **horizontal)
 		mass_ax.set_ylim(bottom=0)
-		ori_ax.set_ylabel('replication\norigins')
+		ori_ax.set_ylabel('replication\norigins', **horizontal)
 		top = int(max(t['oric'].max() for t in tracks))
-		ori_ax.set_yticks(sorted({1, 2, top} | ({4} if top >= 4 else set())))
+		# Two ticks only: the track is too short for 1, 2 and 4.
+		ori_ax.set_yticks(sorted({1, top}) if top > 1 else [1])
 		ori_ax.set_ylim(0, top + 0.5)
 		ori_ax.set_xlabel('time (h)')
 		ori_ax.set_xlim(0, hours(time[-1]))
 		if events:
-			mass_ax.legend(loc='upper right')
+			# Under the panel: inside the mass axes it sat on the trace.
+			style.legend_below(fig, *mass_ax.get_legend_handles_labels(),
+				ncol=1)
 
 		batch = os.path.dirname(os.path.dirname(seedOutDir))
 		variant = int(os.path.basename(os.path.dirname(seedOutDir))[-6:])

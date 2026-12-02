@@ -227,6 +227,24 @@ class TestAssemblerLineage(unittest.TestCase):
 				'v000004_s000012')
 
 
+class TestAssemblerBatches(unittest.TestCase):
+	"""Each panel is taken from its own batch's directory first."""
+
+	def test_panel_dirs(self):
+		from runscripts.gfp_paper import assemble_figures as A
+		tagged = A.parse_panel_dirs(['B2=b2/pf', 'B1=b1/pf', 'other/pf'])
+		self.assertEqual(tagged, [('B2', 'b2/pf'), ('B1', 'b1/pf'),
+			(None, 'other/pf')])
+		batches = {'1B': ['B2'], '2B': ['B1'], '4H': ['M1', 'B1'], '1A': []}
+		self.assertEqual(A.panel_dirs('1B', tagged, batches),
+			(['b2/pf', 'other/pf', 'b1/pf'], 'B2'))
+		self.assertEqual(A.panel_dirs('2B', tagged, batches),
+			(['b1/pf', 'other/pf', 'b2/pf'], 'B1'))
+		self.assertEqual(A.panel_dirs('4H', tagged, batches)[0][0], 'b1/pf')
+		self.assertEqual(A.panel_dirs('1A', tagged, batches),
+			(['other/pf', 'b2/pf', 'b1/pf'], None))
+
+
 class TestRbsColour(unittest.TestCase):
 	def test_fixed_per_value(self):
 		self.assertEqual(style.rbs_color(5), style.rbs_color(5.0))

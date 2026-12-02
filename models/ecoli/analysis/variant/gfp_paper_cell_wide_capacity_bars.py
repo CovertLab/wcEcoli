@@ -61,7 +61,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			style.ratio_bars(ax, [label for label, _, _ in bars],
 				[r['mean'] for r in ratios], [r['ci95'] for r in ratios],
 				[color for _, _, color in bars])
-			ax.set_ylabel('high GFP / no GFP')
+			ax.set_ylabel('high / no GFP')
 
 			style.save_panel(fig, plotOutDir,
 				style.panel_name(__file__, part), script=__file__,

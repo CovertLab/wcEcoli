@@ -122,7 +122,9 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			ax.axvline(C.NEW_GENE_INDUCTION_GEN, color=style.INK_MUTED,
 				linestyle=(0, (4, 3)), linewidth=0.8, zorder=0)
 			ax.set_ylim(bottom=0)
-			ax.set_ylabel(label)
+			# Horizontal, as in 6A: the tracks are too short for a rotated
+			# label at print size.
+			ax.set_ylabel(label, rotation=0, ha='right', va='center')
 			if name == 'gfp_protein':
 				ax.yaxis.set_major_formatter(plt.FuncFormatter(
 					lambda v, _: '%gM' % (v / 1e6) if v >= 1e6 else
@@ -143,9 +145,11 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 					xytext=(0, 3), textcoords='offset points', ha='right',
 					va='bottom', fontsize=style.FONT_SIZES['annotation'],
 					color=style.INK)
+		# Above the top axes, so it never sits on the traces.
 		axes[0].annotate('induction', xy=(C.NEW_GENE_INDUCTION_GEN, 1),
-			xycoords=('data', 'axes fraction'), xytext=(3, -2),
-			textcoords='offset points', va='top',
+			xycoords=('data', 'axes fraction'), xytext=(0, 2),
+			textcoords='offset points', ha='center', va='bottom',
+			annotation_clip=False,
 			fontsize=style.FONT_SIZES['annotation'], color=style.INK_MUTED)
 		axes[-1].set_xlim(0, C.N_GENERATIONS)
 		axes[-1].set_xticks(range(0, C.N_GENERATIONS + 1, 4))

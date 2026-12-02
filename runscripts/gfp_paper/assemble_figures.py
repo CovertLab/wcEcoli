@@ -37,9 +37,20 @@ outside its figure, is scaled to fit, and since that changes its type size the
 scale of every panel is printed and written to the provenance JSON, with a
 warning outside SCALE_WARN.
 
+Panels from several batches:
+	--panels B2=<B2>/plotOut/paper_figures B1=<B1>/plotOut/paper_figures
+	                         tag each directory with its batch ID. Every batch
+	                         writes every panel, so each panel is taken from
+	                         the batch panels.tsv names for it (its `batch`
+	                         column, first match), then from untagged
+	                         directories, then from the other tagged ones in
+	                         the order given; a panel taken from a batch other
+	                         than its own is reported. Untagged directories
+	                         are searched in the order given
+
 Usage:
 	python runscripts/gfp_paper/assemble_figures.py \\
-		--panels <batch>/plotOut/paper_figures [<dir> ...] \\
+		--panels [<ID>=]<batch>/plotOut/paper_figures [...] \\
 		[--schematics DIR] [--figures 1 2 ...] [--growth rate|doubling_time] \\
 		[--version LABEL=PART ...] [--lineage LABEL=vNNNNNN_sNNNNNN ...] \\
 		[--out DIR]
@@ -88,6 +99,44 @@ REPRESENTATIVE_NOTE = re.compile(
 def read_layout():
 	with open(LAYOUT) as f:
 		return list(csv.DictReader(f, delimiter='\t'))
+
+
+def read_batches():
+	"""{label: [batch IDs]} from panels.tsv's batch column, in order."""
+	out = {}
+	with open(MANIFEST) as f:
+		for row in csv.DictReader(f, delimiter='\t'):
+			out[row['panel']] = re.findall(r'[A-Z]+\d*', row.get('batch')
+				or '')
+	return out
+
+
+def parse_panel_dirs(values):
+	"""[(batch ID or None, directory)] from --panels [ID=]DIR values."""
+	out = []
+	for value in values:
+		tag, sep, path = value.partition('=')
+		if sep and tag and not os.path.sep in tag:
+			out.append((tag, path))
+		else:
+			out.append((None, value))
+	return out
+
+
+def panel_dirs(label, tagged, batches):
+	"""
+	The directories to search for one panel, best first, and the batch ID
+	the panel belongs to (or None).
+
+	The panel's own batches (panels.tsv) first, then untagged directories,
+	then the remaining tagged ones in the order given.
+	"""
+	own = batches.get(label, [])
+	first = [d for b in own for t, d in tagged if t == b]
+	rest = [d for t, d in tagged if t is None] + [d for t, d in tagged
+		if t is not None and t not in own]
+	ordered = list(dict.fromkeys(first + rest))
+	return ordered, (own[0] if own else None)
 
 
 def read_manifest():
@@ -156,6 +205,10 @@ def resolve(label, part, manifest, dirs, schematics, growth, lineages,
 	subdir = None
 	if label in LINEAGE_PANELS:
 		subdir = 'Figure_%s_lineages' % label
+		# Variant numbers mean different designs in different batches, so a
+		# lineage is only ever taken from the first directory that has any.
+		dirs = [d for d in dirs if glob.glob(os.path.join(d, subdir,
+			base + '_v*.svg'))][:1] or dirs
 		chosen = lineages.get(label)
 		if chosen is None:
 			found = sorted({os.path.basename(p)[len(base) + 1:].split(
@@ -293,11 +346,19 @@ def assemble(figure, layout, manifest, args, out_dir):
 		parts = ([override] if override else
 			[p for p in slot['parts'].split(',') if p] or [None])
 		part_w = w / len(parts)
+		dirs, own = panel_dirs(label, args.panels, args.batches)
+		own_dirs = [d for t, d in args.panels if t == own]
 		for k, part in enumerate(parts):
 			px0 = x + k * part_w
 			svg_path, png_path, name = resolve(label, part, manifest,
-				args.panels, args.schematics, args.growth, args.lineage,
+				dirs, args.schematics, args.growth, args.lineage,
 				notes)
+			found_in = svg_path or png_path
+			if found_in and own_dirs and not any(os.path.abspath(
+					found_in).startswith(os.path.abspath(d) + os.sep)
+					for d in own_dirs):
+				notes.append('%s: not found in its own batch %s; used %s'
+					% (label, own, found_in))
 			record = dict(panel=label, part=part, file=name, svg=svg_path,
 				png=png_path, box_mm=[round(px0, 2), round(y, 2),
 				round(part_w, 2), round(h, 2)])
@@ -404,7 +465,8 @@ def pairs(values):
 def main():
 	parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
 	parser.add_argument('--panels', nargs='+', required=True,
-		help='directories holding saved panels, searched in order')
+		help='directories holding saved panels, each optionally tagged with'
+		' its batch ID as ID=DIR; see the module docstring')
 	parser.add_argument('--schematics', default=None)
 	parser.add_argument('--figures', nargs='*', type=int, default=None)
 	parser.add_argument('--growth', choices=('rate', 'doubling_time'),
@@ -415,6 +477,8 @@ def main():
 	args = parser.parse_args()
 	args.version = pairs(args.version)
 	args.lineage = pairs(args.lineage)
+	args.panels = parse_panel_dirs(args.panels)
+	args.batches = read_batches()
 	layout = read_layout()
 	manifest = read_manifest()
 	figures = args.figures or sorted({int(r['figure']) for r in layout})
