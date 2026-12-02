@@ -387,14 +387,14 @@ def gene_share_scatter(ax, x, y, is_ribosomal_protein, is_rnap, is_new_gene,
 		highlights = [
 			('ribosomal proteins', COLORS['ribosome'],
 				np.asarray(is_ribosomal_protein, dtype=bool)),
-			('RNA polymerase subunits', COLORS['rnap'],
+			('RNAP subunits', COLORS['rnap'],
 				np.asarray(is_rnap, dtype=bool))]
 	highlighted = np.zeros(x.shape, dtype=bool)
 	for _, _, mask in highlights:
 		highlighted |= np.asarray(mask, dtype=bool)
 	ax.plot([floor, 1], [floor, 1], color=INK_MUTED, linestyle=(0, (4, 3)),
 		linewidth=0.8, zorder=1)
-	groups = [('all other genes', SHARE_BACKGROUND, 6,
+	groups = [('other genes', SHARE_BACKGROUND, 6,
 		~(highlighted | new), 2)]
 	groups += [(label, color, 12, np.asarray(mask, dtype=bool), 3)
 		for label, color, mask in highlights]
@@ -417,7 +417,8 @@ def gene_share_scatter(ax, x, y, is_ribosomal_protein, is_rnap, is_new_gene,
 	ax.set_ylim(floor, 1)
 	ax.set_aspect('equal')
 	# Under the panel: inside the square axes it covers part of the gene
-	# cloud, which fills different corners in different batches.
+	# cloud, which fills different corners in different batches. The labels
+	# are kept short so two columns fit the panel's width.
 	legend_below(ax.figure, *ax.get_legend_handles_labels())
 	return {'shown': int(keep.sum()), 'at_floor': int(at_floor.sum()),
 		'omitted': int((~keep).sum())}
