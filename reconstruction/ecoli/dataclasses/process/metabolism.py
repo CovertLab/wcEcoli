@@ -266,6 +266,11 @@ class Metabolism(object):
 					'ratio' (float): ratio to multiply the lead concentration by
 		"""
 
+		# The ratio comes from the reference concentrations, set once per ParCa
+		# (SAM/Met is the only linked pair).
+		# TODO: determine if there is good evidence to support this linking
+		#  mechanism since it may have adverse side effects (see the TODOs in
+		#  the update_amino_acid_targets() docstring in processes/metabolism).
 		linked_metabolites = {}
 		for row in raw_data.linked_metabolites:
 			lead = row['Lead metabolite']
@@ -2283,7 +2288,7 @@ class ConcentrationUpdates(object):
 		# set_mechanistic_supply_constants depends on rich and basal targets
 		# differing: L-ASPARTATE, GLT and GLY use the same enzymes forward and
 		# reverse, so with equal targets their solve is singular, and most
-		# other amino acids get large reverse kcats instead. 
+		# other amino acids get large reverse kcats instead.
 		self.molecule_scale_factors = {
 			"L-ALPHA-ALANINE[c]": 2.,
 			"ARG[c]": 2.,

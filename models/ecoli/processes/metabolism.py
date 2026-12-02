@@ -383,6 +383,30 @@ class Metabolism(wholecell.processes.process.Process):
 
 		TODO:
 		- remove access to PolypeptideElongation class attribute (aa_count_diff)
+		- revisit how targets are built. Each step the target moves by supply
+		  minus charging plus degradation release, so it reflects the kinetic
+		  supply estimate rather than a measured pool size. The homeostatic
+		  term is relative to the target, so a below-target pool is worth
+		  1/target per mM. With GLT held near its 1.5x limit, making GLT from
+		  2-oxoglutarate, NH4 and NADPH cost much more than its objective
+		  value in acetate sims, which is likely why GLT stayed at 0.
+		- Note: these moving targets also move metabolites linked to them. SAM
+		  is not an AA, but its target is Met's target times a fixed ratio
+		  (SAM/Met in the reference concentrations, set once in the ParCa;
+		  linked_metabolites.tsv lists the Met-SAM pair and a rationale, but
+		  no source for holding SAM at a fixed multiple of Met, as of
+		  12/1/26). So every step-to-step move this function makes to Met's
+		  target also moves SAM's. When SAM's target drops, the FBA brings SAM
+		  down to it by consuming SAM (SAM -> SAH, mostly through CheR now
+		  that the uncatalyzed SAM rows are removed, then SAH -> adenine), and
+		  each SAM consumed this way loses an adenylate. In acetate sims, this
+		  drain was a major source of adenylate loss, which contributed to ATP
+		  collapsing in some cells. Removing the reactions that carry this SAM
+		  drain doesn't help (the FBA just uses another reaction that consumes
+		  SAM), so the likely long-term fix is to stop SAM's target following
+		  Met's moving target, especially since the remaining SAM-consuming
+		  reactions are real and thus probably shouldn't be removed to fix the
+		  issue here.
 		"""
 
 		count_diff = self._sim.processes['PolypeptideElongation'].aa_count_diff
