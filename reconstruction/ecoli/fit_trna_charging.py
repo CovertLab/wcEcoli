@@ -907,11 +907,15 @@ def fit_charging_attenuation_and_ppgpp(sim_data, cell_specs,
 
 	anchor_media = anchor_state['nutrients']
 	previous_anchor_factor = factors.get(anchor_media, 1.0)
+	# Unfitted media keep their factor relative to the anchor medium's factor,
+	# so they stay proportional when the anchor is refit (rich scales too if
+	# with_aa is not in fit_conditions).
+	relative_factors = {media: value / previous_anchor_factor
+		for media, value in previous_factors.items()}
 	factors[anchor_media] = anchor_factor
-	# Media without amino acids that shared the anchor's previous factor follow it
-	for media, value in previous_factors.items():
-		if value == previous_anchor_factor and media not in fit_media:
-			factors[media] = anchor_factor
+	for media, relative in relative_factors.items():
+		if media not in fit_media:
+			factors[media] = relative * anchor_factor
 
 	condition_reports = {}
 	for condition in fit_conditions:

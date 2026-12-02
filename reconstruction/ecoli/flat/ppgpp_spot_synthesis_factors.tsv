@@ -15,6 +15,7 @@
 # rich-medium ppGpp settles around 16 uM whatever the target doubling time, which matches a 21 min target (15.2 uM)
 # but sits below the 25 min target (20.6 uM). Lower values are untested.
 # TODO: consider updating the rich-medium factor to about 0.4, matching the paper's 6x minimal/rich change, once tRNA synthetase work elsewhere in the model is finalized.
+# TODO (mia): set the slow-media factors (succinate, acetate) from data instead of the glucose minimal value. relA-null succinate/glucose ppGpp ratios exist (Lazzarini 1971, Ryals 1982, Sokawa 1975 (all compiled in Imholz et al. 2020, Table S1, but note none were listed for acetate)). The ParCa SpoT loop keeps each medium's ratio to the minimal factor, so a value set here carries through refits.
 "media id"	"factor"	"_source"
 "minimal"	2.6	"Murray and Bremer 1996, relA-null basal ppGpp in glucose minimal medium"
 "minimal_plus_amino_acids"	1.0	"Unchanged; with the curated synthetase KMs, rich-medium ppGpp already meets its target"
