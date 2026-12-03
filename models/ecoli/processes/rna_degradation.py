@@ -425,6 +425,11 @@ class RnaDegradation(wholecell.processes.process.Process):
 		exornase_capacity = n_exoRNases.sum() * self.kcat_exoRNase * (
 				units.s * self.timeStepSec())
 
+		# Each digested base uses one water, so digestion is also limited to
+		# the water this process was allocated
+		exornase_capacity = min(
+			units.strip_empty_units(exornase_capacity), self.water.count())
+
 		if exornase_capacity >= n_fragment_bases_sum:
 			self.nmps.countsInc(n_fragment_bases)
 			self.water.countDec(n_fragment_bases_sum)
