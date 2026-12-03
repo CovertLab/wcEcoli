@@ -407,6 +407,8 @@ class Metabolism(wholecell.processes.process.Process):
 		  Met's moving target, especially since the remaining SAM-consuming
 		  reactions are real and thus probably shouldn't be removed to fix the
 		  issue here.
+		- A wound-up target also makes its metabolite cheap to drain for kinetic
+		  targets (see the TODO at the kinetic objective weight).
 		"""
 
 		count_diff = self._sim.processes['PolypeptideElongation'].aa_count_diff
@@ -557,6 +559,18 @@ class FluxBalanceAnalysisModel(object):
 		self.kinetic_constraint_substrates = metabolism.kinetic_constraint_substrates
 
 		# Set solver and kinetic objective weight (lambda)
+		# TODO: consider removing kinetic targets from the objective, or
+		# removing the amino acid target windup (see update_amino_acid_targets).
+		# The homeostatic penalty per mM is 1/target, so when a metabolite's
+		# target winds up, protecting it becomes worth very little. If a
+		# reaction's kinetic target is narrow (lower = upper, so any deviation
+		# is penalized) and following it consumes that metabolite, the kinetic
+		# term can then outweigh the homeostatic one, and the FBA may keep
+		# draining the metabolite to zero. That can slow growth or kill cells
+		# far more than missing a kinetic target probably could. For ex, GdhA's
+		# deamination target (metabolism_kinetics.tsv) ran at exactly its
+		# target (~41k GLT per step) on every GLT related failure step in
+		# acetate, with the GLT target wound up to its cap.
 		solver = metabolism.solver
 		kinetic_objective_weight = metabolism.kinetic_objective_weight
 		kinetic_objective_weight_in_range = metabolism.kinetic_objective_weight_in_range
