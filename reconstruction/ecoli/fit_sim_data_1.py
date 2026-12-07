@@ -439,6 +439,9 @@ def final_adjustments(sim_data, cell_specs, trna_charging_fitting=False, **kwarg
 	# Adjust ppGpp regulated expression after conditions have been fit for physiological constraints
 	sim_data.process.transcription.adjust_polymerizing_ppgpp_expression(sim_data)
 	sim_data.process.transcription.adjust_ppgpp_expression_for_tfs(sim_data)
+	# Flagged r-protein TUs follow rRNA synthesis across ppGpp. Must run after
+	# the TF adjustment, which converts expression with the unadjusted curve:
+	sim_data.process.transcription.set_rprot_rrna_tracking(sim_data)
 
 	# Charging, attenuation and amino acid supply solved together, then the
 	# SpoT synthesis factor for each fitted condition's media set from its

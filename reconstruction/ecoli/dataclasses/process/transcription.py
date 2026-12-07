@@ -26,6 +26,10 @@ from wholecell.utils.random import make_elongation_rates
 PROCESS_MAX_TIME_STEP = 2.
 RNA_SEQ_ANALYSIS = "rsem_tpm"
 PPGPP_CONC_UNITS = units.umol / units.L
+# Flagged r-protein TUs whose ppGpp-only synthesis probability is at or
+# below this keep their probability unchanged in _apply_rprot_rrna_tracking
+# (this is a guard against dividing by ~0, e.g. TUs with zero expression)
+RPROT_RRNA_MIN_PROB = 1e-12
 PRINT_VALUES = False  # print values for supplemental table if True
 
 
@@ -2144,7 +2148,101 @@ class Transcription(object):
 		if balanced_rRNA_prob:
 			prob[self.rna_data['is_rRNA']] = prob[self.rna_data['is_rRNA']].mean()
 
+		# Flagged r-protein TUs follow rRNA synthesis instead of the
+		# ppGpp curve (see set_rprot_rrna_tracking). Skipped until that
+		# ParCa step has run:
+		if getattr(self, 'rprot_rrna_tracking', None) is not None:
+			prob = self._apply_rprot_rrna_tracking(prob, f_ppgpp)
+
 		return prob, factor
+
+	def _rprot_rrna_ratio(self, f_ppgpp):
+		"""
+		Target ratio of each flagged r-protein TU's synthesis probability to
+		the summed rRNA synthesis probability, at a given fraction of RNAP
+		bound to ppGpp.
+
+		Chosen method: the ratio is assumed to be linear in f_ppgpp between
+		the two ParCa anchors (rich and basal) and held at the nearer anchor
+		outside that range. It is not fit to data beyond the two anchors.
+		"""
+		f_rich = self.rprot_rrna_f_rich
+		f_basal = self.rprot_rrna_f_basal
+		w = np.clip((f_ppgpp - f_rich) / (f_basal - f_rich), 0., 1.)
+		ratio = (1 - w) * self.rprot_rrna_ratio_rich + w * self.rprot_rrna_ratio_basal
+		return np.fmax(ratio, 0.)
+
+	def _apply_rprot_rrna_tracking(self, prob, f_ppgpp):
+		"""
+		Scales the synthesis probability of each flagged r-protein TU by
+		m = ratio(f) * s_rRNA(f)/s(f), where s(f) is its ppGpp-only
+		probability and s_rRNA(f) the summed rRNA probability, then
+		renormalizes. TF effects are applied later relative to this
+		probability, so the TF-adjusted probability is scaled by the same m.
+		m is 1 at the two ParCa anchors. TUs with s(f) at or below
+		RPROT_RRNA_MIN_PROB keep m = 1 (guard against division by ~0).
+
+		Args:
+			prob (ndarray[float]): normalized ppGpp-only synthesis probability
+				of each TU
+			f_ppgpp (float): fraction of RNAP bound to ppGpp
+
+		Returns:
+			ndarray[float]: adjusted and renormalized synthesis probabilities
+		"""
+		flagged = self.rprot_rrna_tracking
+		s_rrna = prob[self.rna_data['is_rRNA']].sum()
+		s = prob[flagged]
+		target = self._rprot_rrna_ratio(f_ppgpp) * s_rrna
+		ok = s > RPROT_RRNA_MIN_PROB
+		m = np.ones_like(s)
+		m[ok] = target[ok] / s[ok]
+		prob = prob.copy()
+		prob[flagged] = s * m
+		return normalize(prob)
+
+	def set_rprot_rrna_tracking(self, sim_data):
+		"""
+		Run in the ParCa after adjust_ppgpp_expression_for_tfs. Flags the
+		r-protein TUs that contain no RNAP cistron and stores, for each, the
+		ratio of its ppGpp-only synthesis probability to the summed rRNA
+		synthesis probability at the rich (with_aa) and basal ParCa ppGpp
+		levels. At runtime synth_prob_from_ppgpp interpolates that ratio in
+		the fraction of RNAP bound to ppGpp (see _rprot_rrna_ratio), so these
+		TUs' synthesis follows rRNA synthesis as growth slows, rather than
+		the ppGpp expression curve, which holds their mRNA count, not their
+		synthesis, in proportion to rRNA. rRNA is stable while r-protein mRNA
+		decays, so the expression curve gives more r-protein per rRNA at slow
+		growth. RNAP-containing TUs (rplKAJL-rpoBC, the rpoA operon) are
+		left on the expression curve.
+
+		Attributes set:
+			rprot_rrna_tracking (ndarray[int]): indexes of flagged TUs
+			rprot_rrna_ratio_rich, rprot_rrna_ratio_basal (ndarray[float]):
+				synthesis probability / summed rRNA synthesis probability of
+				each flagged TU at the two anchors
+			rprot_rrna_f_rich, rprot_rrna_f_basal (float): fraction of RNAP
+				bound to ppGpp at the two anchors
+		"""
+		self.rprot_rrna_tracking = None  # anchors use the unadjusted curve
+		copy_number = sim_data.process.replication.get_average_copy_number
+		is_rrna = self.rna_data['is_rRNA']
+		flagged = np.where(
+			self.rna_data['includes_ribosomal_protein']
+			& ~self.rna_data['includes_RNAP'])[0]
+
+		anchors = {}
+		for condition in ('with_aa', 'basal'):
+			ppgpp = sim_data.growth_rate_parameters.get_ppGpp_conc(
+				sim_data.condition_to_doubling_time[condition])
+			prob, _ = self.synth_prob_from_ppgpp(ppgpp, copy_number)
+			anchors[condition] = (
+				self.fraction_rnap_bound_ppgpp(ppgpp),
+				prob[flagged] / prob[is_rrna].sum())
+
+		self.rprot_rrna_f_rich, self.rprot_rrna_ratio_rich = anchors['with_aa']
+		self.rprot_rrna_f_basal, self.rprot_rrna_ratio_basal = anchors['basal']
+		self.rprot_rrna_tracking = flagged
 
 	def get_rnap_active_fraction_from_ppGpp(self, ppgpp):
 		f_ppgpp = self.fraction_rnap_bound_ppgpp(ppgpp)
