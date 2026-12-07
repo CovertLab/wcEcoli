@@ -32,6 +32,14 @@ from wholecell.utils.fitting import normalize, masses_and_counts_for_homeostatic
 FITNESS_THRESHOLD = 1e-9
 MAX_FITTING_ITERATIONS = 100
 N_SEEDS = 10
+# With tf_inactive_no_fc_when_unbound on: if a TF's active form has a
+# promoter-bound probability in basal below this value, its __inactive
+# fitting condition gets no fold change. Promoter-bound means bound to its
+# promoters (DNA), not to its ligand; the probability is computed from the
+# basal bulk distribution before any promoter fitting. This is a chosen
+# value meant to separate TFs whose active form is off DNA in basal (0 here)
+# from the rest.
+TF_UNBOUND_IN_BASAL = 0.01
 
 # Parameters used in fitPromoterBoundProbability()
 PROMOTER_PDIFF_THRESHOLD = 0.06  # Minimum difference between binding probabilities of a TF in conditions where TF is active and inactive
@@ -84,6 +92,27 @@ def fitSimData_1(raw_data, **kwargs):
 			attenuation and amino acid supply together and set the SpoT
 			synthesis factor of each fitted condition's media so ppGpp
 			reaches its target (see reconstruction/ecoli/fit_trna_charging.py)
+		tf_conditions_no_ribosome_fitting (bool) - if True, the TF
+			active/inactive conditions are fit without
+			setRibosomeCountsConstrainedByPhysiology. All TF conditions share
+			one doubling time with tf_conditions_at_basal_dt, so the raise-only
+			ribosome requirement lifts repressed r-protein TUs back to the same
+			level in each repressed condition, which removes the TF effect from
+			the promoter fit's targets. Media conditions are still fit with
+			the ribosome requirement.
+		tf_inactive_no_fc_when_unbound (bool) - if True, a TF whose
+			active form is not bound to its promoters in basal (the active
+			form's promoter-bound probability, bound to DNA, not to a
+			ligand, is below TF_UNBOUND_IN_BASAL) gets no fold change in its
+			__inactive fitting condition. That condition is built from
+			basal by applying 1/FC, which assumes the TF is regulating in
+			basal. When its active form is already off its promoters in
+			basal, basal already is the TF-off state, so applying 1/FC
+			would apply the TF's effect a second time. The condition's
+			genotype perturbation from tf_condition.tsv is still applied.
+			Currently this changes only FNR and ArcA (basal is aerobic).
+			For the other TFs it selects, the __inactive condition is
+			already basal, which never gets a fold change.
 	"""
 
 	sim_data = SimulationDataEcoli()
@@ -238,15 +267,29 @@ def basal_specs(sim_data, cell_specs,
 def tf_condition_specs(sim_data, cell_specs, cpus=1,
 		disable_ribosome_capacity_fitting=False, disable_rnapoly_capacity_fitting=False,
 		variable_elongation_transcription=True, variable_elongation_translation=False,
+		tf_conditions_no_ribosome_fitting=False, tf_inactive_no_fc_when_unbound=False,
 		**kwargs):
 	# Limit the number of CPUs before printing it to stdout.
 	cpus = parallelization.cpus(cpus)
 
 	# Apply updates to cell_specs from buildTfConditionCellSpecifications for each TF condition
 	conditions = list(sorted(sim_data.tf_to_active_inactive_conditions))
+	# Only the TF helper conditions skip the ribosome requirement (the combined
+	# (media) conditions below keep disable_ribosome_capacity_fitting):
+	tf_disable_ribosome_fitting = (disable_ribosome_capacity_fitting
+		or tf_conditions_no_ribosome_fitting)
+	no_inactive_fc = set()
+	if tf_inactive_no_fc_when_unbound:
+		basal_bound = basal_promoter_bound_probability(sim_data, cell_specs['basal'])
+		no_inactive_fc = {tf for tf in conditions if basal_bound[tf] < TF_UNBOUND_IN_BASAL}
+		print('TFs whose active form is not bound to its promoters in basal'
+			' (promoter-bound probability < {}), no fold change in'
+			' __inactive: {}'.format(TF_UNBOUND_IN_BASAL, ', '.join(
+				'{} {:.3g}'.format(tf, basal_bound[tf]) for tf in sorted(no_inactive_fc))))
 	args = [
 		(sim_data, tf, variable_elongation_transcription, variable_elongation_translation,
-				disable_ribosome_capacity_fitting, disable_rnapoly_capacity_fitting)
+				tf_disable_ribosome_fitting, disable_rnapoly_capacity_fitting,
+				tf not in no_inactive_fc)
 		for tf in conditions]
 	apply_updates(buildTfConditionCellSpecifications, args, conditions, cell_specs, cpus)
 
@@ -564,6 +607,28 @@ def buildBasalCellSpecifications(
 
 	return cell_specs
 
+def basal_promoter_bound_probability(sim_data, basal_spec):
+	"""
+	Promoter-bound probability of each TF in the basal condition, computed as
+	in fitCondition and calculatePromoterBoundProbability from the basal
+	expression, before any TF condition or promoter fitting.
+
+	Returns:
+	- dict {TF (str): probability (float)}
+	"""
+	bulk_average, _, _, _ = calculateBulkDistributions(
+		sim_data,
+		basal_spec["expression"],
+		basal_spec["concDict"],
+		basal_spec["avgCellDryMassInit"],
+		basal_spec["doubling_time"],
+		)
+	spec = {
+		"bulkAverageContainer": bulk_average,
+		"avgCellDryMassInit": basal_spec["avgCellDryMassInit"],
+		}
+	return calculatePromoterBoundProbability(sim_data, {"basal": spec})["basal"]
+
 def buildTfConditionCellSpecifications(
 		sim_data,
 		tf,
@@ -571,6 +636,7 @@ def buildTfConditionCellSpecifications(
 		variable_elongation_translation=False,
 		disable_ribosome_capacity_fitting=False,
 		disable_rnapoly_capacity_fitting=False,
+		inactive_fold_change=True,
 		):
 	"""
 	Creates cell specifications for a given transcription factor by
@@ -586,6 +652,8 @@ def buildTfConditionCellSpecifications(
 	is not fit
 	- disable_rnapoly_capacity_fitting (bool) - if True, RNA polymerase
 	expression is not fit
+	- inactive_fold_change (bool) - if False, the __inactive condition gets
+	no fold change (its genotype perturbation is still applied)
 
 	Requires
 	--------
@@ -626,7 +694,8 @@ def buildTfConditionCellSpecifications(
 		fcData = {}
 		if choice == "__active" and conditionValue != sim_data.conditions["basal"]:
 			fcData = sim_data.tf_to_fold_change[tf]
-		if choice == "__inactive" and conditionValue != sim_data.conditions["basal"]:
+		if (choice == "__inactive" and inactive_fold_change
+				and conditionValue != sim_data.conditions["basal"]):
 			fcDataTmp = sim_data.tf_to_fold_change[tf].copy()
 			for key, value in fcDataTmp.items():
 				fcData[key] = 1. / value

@@ -64,6 +64,8 @@ PARCA_KEYS = (
 	'remove_rrff',
 	'stable_rrna',
 	'trna_charging_fitting',
+	'tf_conditions_no_ribosome_fitting',
+	'tf_inactive_no_fc_when_unbound',
 	)
 
 SIM_KEYS = (
@@ -424,12 +426,12 @@ class ScriptBase(metaclass=abc.ABCMeta):
 				 ' condition_defs.tsv value (44). With --trna-charging-fitting,'
 				 ' the relA-null ppGpp anchor scales with the target ppGpp at'
 				 ' this doubling time.')
-		self.define_parameter_bool(parser, 'tf_conditions_at_basal_dt', False,
+		self.define_parameter_bool(parser, 'tf_conditions_at_basal_dt', True,
 			help='Build every TF active/inactive fitting condition at the basal'
 				 ' doubling time instead of its medium\'s doubling time, so the'
 				 ' fitted TF effects reflect the fold change and not the'
 				 ' growth-rate difference between the two media.')
-		self.define_parameter_bool(parser, 'ppgpp_fit_two_point', False,
+		self.define_parameter_bool(parser, 'ppgpp_fit_two_point', True,
 			help='Fit ppGpp-regulated RNAP and ribosome expression to the'
 				 ' with_aa and basal conditions only (exact for both), instead'
 				 ' of a least-squares fit that also includes no_oxygen '
@@ -447,10 +449,24 @@ class ScriptBase(metaclass=abc.ABCMeta):
 		self.define_parameter_bool(parser, 'stable_rrna', False,
 			help="Make the mature rRNA molecules stable.")
 
-		self.define_parameter_bool(parser, 'trna_charging_fitting', False,
+		self.define_parameter_bool(parser, 'trna_charging_fitting', True,
 			help='Solve tRNA charging, attenuation and amino acid supply'
 				 ' together and fit the ppGpp kinetics to the target ppGpp'
 				 ' (reconstruction/ecoli/fit_trna_charging.py).')
+		self.define_parameter_bool(parser, 'tf_conditions_no_ribosome_fitting', True,
+			help='Fit expression for the TF active/inactive conditions without'
+				 ' raising ribosomal protein counts to the ribosome requirement'
+				 ' (setRibosomeCountsConstrainedByPhysiology), so repression of'
+				 ' r-protein TUs in those conditions stays in the promoter fit\'s'
+				 ' targets. Media conditions (those in condition_defs.tsv)'
+				 ' are unchanged.')
+		self.define_parameter_bool(parser, 'tf_inactive_no_fc_when_unbound', True,
+			help='Give a TF whose active form is not bound to its promoters'
+				 ' in basal (the active form\'s promoter-bound probability,'
+				 ' bound to DNA, not to a ligand, is below TF_UNBOUND_IN_BASAL'
+				 ' in fit_sim_data_1.py)'
+				 ' no fold change in its __inactive condition. Its genotype'
+				 ' perturbation is still applied.')
 
 		self.define_parameter_bool(parser, 'debug_parca', False,
 			help='Make Parca calculate only one arbitrarily-chosen transcription'

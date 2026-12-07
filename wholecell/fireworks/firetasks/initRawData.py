@@ -45,8 +45,8 @@ class InitRawDataTask(FiretaskBase):
 			stable_rrna=self.get('stable_rrna', False),
 			basal_rnaseq=self.get('basal_rnaseq'),
 			basal_doubling_time=self.get('basal_doubling_time'),
-			tf_conditions_at_basal_dt=self.get('tf_conditions_at_basal_dt', False),
-			ppgpp_fit_two_point=self.get('ppgpp_fit_two_point', False),
+			tf_conditions_at_basal_dt=self.get('tf_conditions_at_basal_dt', True),
+			ppgpp_fit_two_point=self.get('ppgpp_fit_two_point', True),
 			)
 
 		print(f"{time.ctime()}: Saving raw_data")

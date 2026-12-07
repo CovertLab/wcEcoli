@@ -102,10 +102,10 @@ Modeling options:
 		reconstruction/ecoli/flat/rna_seq_data first)
 	BASAL_DOUBLING_TIME (float, ""): if set, the basal condition doubling time
 		in minutes, replacing the condition_defs.tsv value (44)
-	TF_CONDITIONS_AT_BASAL_DT (int, "0"): if nonzero, every TF active/inactive
+	TF_CONDITIONS_AT_BASAL_DT (int, "1"): if nonzero, every TF active/inactive
 		fitting condition is built at the basal doubling time instead of its
 		medium's doubling time
-	TF_PPGPP_FIT_TWO_POINT (int, "0"): if nonzero, the ppGpp expression fit for
+	TF_PPGPP_FIT_TWO_POINT (int, "1"): if nonzero, the ppGpp expression fit for
 		RNAP and ribosome components uses only with_aa and basal (no no_oxygen)
 	REMOVE_RRNA_OPERONS (int, "0"): if nonzero, remove the seven rRNA operons
 		from the simulation, and express each rRNA as individual transcription
@@ -115,9 +115,16 @@ Modeling options:
 		rrnD rRNA operon.
 	STABLE_RRNA (int, "0"): if nonzero, the mature rRNA molecules are set to be
 		stable (half-life of 48 hours)
-	TRNA_CHARGING_FITTING (int, "0"): if nonzero, the Parca solves tRNA
+	TRNA_CHARGING_FITTING (int, "1"): if nonzero, the Parca solves tRNA
 		charging, attenuation and amino acid supply together and fits the
 		ppGpp kinetics to the target ppGpp (fit_trna_charging.py)
+	TF_CONDITIONS_NO_RIBOSOME_FITTING (int, "1"): if nonzero, the TF
+		active/inactive fitting conditions are fit without raising ribosomal
+		protein counts to the ribosome requirement
+	TF_INACTIVE_NO_FC_WHEN_UNBOUND (int, "1"): if nonzero, a TF whose active
+		form is not bound to its promoters in basal (promoter-bound
+		probability below TF_UNBOUND_IN_BASAL in fit_sim_data_1.py) gets no
+		fold change in its __inactive fitting condition
 	VARIABLE_ELONGATION_TRANSCRIPTION (int, "1"): if nonzero, use variable
 		transcription elongation rates for each gene
 	VARIABLE_ELONGATION_TRANSLATION (int, "0"): if nonzero, use variable
@@ -324,8 +331,8 @@ assert PDR_COMBOS in constants.PROTEIN_DEGRADATION_COMBO_OPTIONS, f'{PDR_COMBOS=
 BASAL_RNASEQ = get_environment("BASAL_RNASEQ", "") or None
 BASAL_DOUBLING_TIME = (float(get_environment("BASAL_DOUBLING_TIME", ""))
 	if get_environment("BASAL_DOUBLING_TIME", "") else None)
-TF_CONDITIONS_AT_BASAL_DT = bool(int(get_environment("TF_CONDITIONS_AT_BASAL_DT", "0")))
-TF_PPGPP_FIT_TWO_POINT = bool(int(get_environment("TF_PPGPP_FIT_TWO_POINT", "0")))
+TF_CONDITIONS_AT_BASAL_DT = bool(int(get_environment("TF_CONDITIONS_AT_BASAL_DT", "1")))
+TF_PPGPP_FIT_TWO_POINT = bool(int(get_environment("TF_PPGPP_FIT_TWO_POINT", "1")))
 REMOVE_RRNA_OPERONS = bool(int(get_environment("REMOVE_RRNA_OPERONS", DEFAULT_SIMULATION_KWARGS["remove_rrna_operons"])))
 REMOVE_RRFF = bool(int(get_environment("REMOVE_RRFF", DEFAULT_SIMULATION_KWARGS["remove_rrff"])))
 STABLE_RRNA = bool(int(get_environment("STABLE_RRNA", DEFAULT_SIMULATION_KWARGS["stable_rrna"])))
@@ -357,7 +364,9 @@ PLOTS = get_environment("PLOTS", "").split()
 CACHED_SIM_DATA = bool(int(get_environment("CACHED_SIM_DATA", "0")))
 PARALLEL_PARCA = bool(int(get_environment("PARALLEL_PARCA", "0")))
 DEBUG_PARCA = bool(int(get_environment("DEBUG_PARCA", "0")))
-TRNA_CHARGING_FITTING = bool(int(get_environment("TRNA_CHARGING_FITTING", "0")))
+TRNA_CHARGING_FITTING = bool(int(get_environment("TRNA_CHARGING_FITTING", "1")))
+TF_CONDITIONS_NO_RIBOSOME_FITTING = bool(int(get_environment("TF_CONDITIONS_NO_RIBOSOME_FITTING", "1")))
+TF_INACTIVE_NO_FC_WHEN_UNBOUND = bool(int(get_environment("TF_INACTIVE_NO_FC_WHEN_UNBOUND", "1")))
 PARCA_QUEUE = get_environment("PARCA_QUEUE", "")
 PARCA_CONSTRAINT = get_environment("PARCA_CONSTRAINT", "")
 DISABLE_RIBOSOME_CAPACITY_FITTING = bool(int(get_environment("DISABLE_RIBOSOME_CAPACITY_FITTING", "0")))
@@ -499,6 +508,8 @@ class WorkflowBuilder:
 			"remove_rrff": REMOVE_RRFF,
 			"stable_rrna": STABLE_RRNA,
 			"trna_charging_fitting": TRNA_CHARGING_FITTING,
+			"tf_conditions_no_ribosome_fitting": TF_CONDITIONS_NO_RIBOSOME_FITTING,
+			"tf_inactive_no_fc_when_unbound": TF_INACTIVE_NO_FC_WHEN_UNBOUND,
 			"time": SUBMISSION_TIME,
 			"python": sys.version.splitlines()[0],
 			"total_gens": N_GENS,
@@ -590,6 +601,8 @@ class WorkflowBuilder:
 				disable_ribosome_capacity_fitting=DISABLE_RIBOSOME_CAPACITY_FITTING,
 				disable_rnapoly_capacity_fitting=DISABLE_RNAPOLY_CAPACITY_FITTING,
 				trna_charging_fitting=TRNA_CHARGING_FITTING,
+				tf_conditions_no_ribosome_fitting=TF_CONDITIONS_NO_RIBOSOME_FITTING,
+				tf_inactive_no_fc_when_unbound=TF_INACTIVE_NO_FC_WHEN_UNBOUND,
 				output_metrics_data=os.path.join(
 					KB_DIRECTORY, constants.SERIALIZED_METRICS_DATA_FILENAME)),
 			name="CalculateSimData",

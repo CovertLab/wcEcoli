@@ -81,6 +81,8 @@ class RunParca(scriptBase.ScriptBase):
 			'remove_rrff': args.remove_rrff,
 			'stable_rrna': args.stable_rrna,
 			'trna_charging_fitting': args.trna_charging_fitting,
+			'tf_conditions_no_ribosome_fitting': args.tf_conditions_no_ribosome_fitting,
+			'tf_inactive_no_fc_when_unbound': args.tf_inactive_no_fc_when_unbound,
 			'time': args.time,
 			'python': sys.version.splitlines()[0],
 		}

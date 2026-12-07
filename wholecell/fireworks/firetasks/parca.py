@@ -42,6 +42,8 @@ class ParcaTask(FiretaskBase):
 		'remove_rrff',
 		'stable_rrna',
 		'trna_charging_fitting',
+		'tf_conditions_no_ribosome_fitting',
+		'tf_inactive_no_fc_when_unbound',
 		]
 
 	def _get_default(self, key):
@@ -70,8 +72,8 @@ class ParcaTask(FiretaskBase):
 				stable_rrna=self.get('stable_rrna', False),
 				basal_rnaseq=self.get('basal_rnaseq'),
 				basal_doubling_time=self.get('basal_doubling_time'),
-				tf_conditions_at_basal_dt=self.get('tf_conditions_at_basal_dt', False),
-				ppgpp_fit_two_point=self.get('ppgpp_fit_two_point', False),
+				tf_conditions_at_basal_dt=self.get('tf_conditions_at_basal_dt', True),
+				ppgpp_fit_two_point=self.get('ppgpp_fit_two_point', True),
 				output=raw_data_file),
 
 			FitSimDataTask(
@@ -88,7 +90,9 @@ class ParcaTask(FiretaskBase):
 				variable_elongation_translation=self._get_default('variable_elongation_translation'),
 				disable_ribosome_capacity_fitting=not self['ribosome_fitting'],
 				disable_rnapoly_capacity_fitting=not self['rnapoly_fitting'],
-				trna_charging_fitting=self.get('trna_charging_fitting', False)),
+				trna_charging_fitting=self.get('trna_charging_fitting', True),
+				tf_conditions_no_ribosome_fitting=self.get('tf_conditions_no_ribosome_fitting', True),
+				tf_inactive_no_fc_when_unbound=self.get('tf_inactive_no_fc_when_unbound', True)),
 
 			InitRawValidationDataTask(
 				output=raw_validation_data_file),
