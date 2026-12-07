@@ -160,12 +160,13 @@ class TranscriptionRegulation(object):
 		# used by a process, or joins tRNA charging, the amino acid supply law,
 		# ppGpp metabolism or RNA degradation), check whether its TU is in
 		# ratio_tus with a single activator. If so, its TF entry may need
-		# removing (see fold_changes_removed.tsv, entries noting zero basal
-		# recruitment), or the regulation law needs to change. Otherwise, a KO
-		# of the TF might incorrectly affect genes regulated by the TF (or if
-		# a TF's active form runs low, as Lrp-Leu can when there isn't enough
-		# Leu to bind, the genes some TFs regulate could lose the
-		# entirety of their activation since they are solely reliant on their TF):
+		# removing (see fold_changes_removed.tsv, entries noting TF-independent
+		# recruitment (alpha) set to zero), or the regulation law needs to
+		# change. Otherwise, a KO of the TF might incorrectly affect genes
+		# regulated by the TF (or if a TF's active form runs low, as Lrp-Leu can
+		# when there isn't enough Leu to bind, the genes some TFs regulate could
+		# lose the entirety of their activation since they are solely reliant on
+		# their TF):
 		if getattr(self, 'ratio_form_for_zero_alpha', False):
 			raw = sparse.csr_matrix(
 				(self.delta_prob['deltaV'],

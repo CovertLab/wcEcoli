@@ -2563,6 +2563,18 @@ def fitPromoterBoundProbability(sim_data, cell_specs):
 	--------
 	See supplementary materials on transcription regulation for details on
 	the parameters being fit.
+
+	TODO: Consider making this fit convex: hold each TF's promoter-bound
+	probabilities at the values calculatePromoterBoundProbability computes
+	from measured Kds and ligand levels, and fit only alpha and r. The fit
+	then has a single best solution per TU, a change to one TF can't shift
+	others, and fold changes the occupancy range can't produce show up as
+	misses instead of being absorbed into stretched occupancies. Some TF
+	effects would then fit poorly or come out unusable where a measured fold
+	change can't be produced within the occupancy range, but that could still
+	be useful to know (and reveal potential situations where the knockout fold
+	changes fitted across a partial occupancy change don't work and/or what
+	data should maybe be excluded instead of hiding them in the fit).
 	"""
 
 	def build_vector_k(sim_data, cell_specs):
@@ -3260,15 +3272,25 @@ def fitLigandConcentrations(sim_data, cell_specs):
 	--------
 	- Set concentrations of metabolites that are ligands in 1CS
 	- kd's of equilibrium reactions in 1CS
+
+	TODO: For a TF whose active form is ligand-bound (e.g. crp, lrp), kd is
+	back-fitted from the inactive condition, and the ligand amount that would
+	give the fitted active occupancy is stored in molecule_set_amounts. That
+	set amount is only applied in media that import the ligand, so for a
+	ligand that is never imported (cAMP) the sim uses the measured relative
+	concentration instead, and for amino acid ligands (Leu) the sim's pool
+	comes from charging and the supply law. So either way the fitted active
+	occupancy is not reached with this fitted kd. One kd generally can't
+	match both fitted occupancies at the measured ligand ratio.
 	"""
 	cellDensity = sim_data.constants.cell_density
 	pPromoterBound = sim_data.pPromoterBound
 
-	# TODO (mia): re-do the whole Lrp-Leu handling (which TF form(s) the
-	# model has, their fold changes, this fitting and the Kd fit) to account
-	# for free Lrp having its own separate effects (one TF form currently
-	# stands in for two regulons), and check other 1CS TFs (like ArgP, whose
-	# Arg-bound form is also active) for the same problem.
+	# TODO: re-do the whole Lrp-Leu handling (which TF form(s) the model has,
+	# their fold changes, this fitting and the Kd fit) to account for free Lrp
+	# having its own separate effects (one TF form currently stands in for two
+	# regulons), and check other 1CS TFs (like ArgP, whose Arg-bound form is
+	# also active) for the same problem.
 	for tf in sorted(sim_data.tf_to_active_inactive_conditions):
 		# Skip TFs that are not 1CS or are linked to genotypic perturbations
 		# TODO: many fold changes come from TF knockout vs wild type
