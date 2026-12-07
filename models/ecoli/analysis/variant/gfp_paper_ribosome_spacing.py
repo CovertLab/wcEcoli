@@ -48,8 +48,8 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			else None
 		style.log_axis(ax, 'y', 15, 900, data=values)
 		ax.set_ylabel('ribosome spacing on gfp mRNA (nt)')
-		style.legend_with_failed(ax, any_failed, loc='upper left',
-			bbox_to_anchor=(1.0, 0.85))
+		# Under the panel: beside it, it ran into the footprint label.
+		style.legend_with_failed(ax, any_failed, below=True, ncol=5)
 
 		variants = sorted(int(v) for d in drawn for v in d['variant'])
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),

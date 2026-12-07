@@ -290,6 +290,26 @@ def prefixed(root, prefix):
 	return root
 
 
+def pil_font(size_pt, bold=False):
+	"""
+	A TrueType font for the PNG at size_pt, found the way matplotlib finds
+	fonts, so it works on macOS and on Sherlock's Linux nodes alike: Arial if
+	installed, else a metric-compatible substitute, else DejaVu Sans (which
+	ships with matplotlib). PIL's built-in bitmap font is only a last resort,
+	since it ignores the size and comes out unreadably small at 600 dpi.
+	"""
+	from matplotlib import font_manager
+	from PIL import ImageFont
+	size_px = int(round(size_pt / 72.0 * DPI))
+	props = font_manager.FontProperties(family=[LETTER_FONT,
+		'Liberation Sans', 'DejaVu Sans'], weight='bold' if bold else 'normal')
+	try:
+		return ImageFont.truetype(font_manager.findfont(props,
+			fallback_to_default=True), size_px)
+	except OSError:
+		return ImageFont.load_default()
+
+
 def letter_svg(parent, x_pt, y_pt, letter):
 	text = etree.SubElement(parent, '{%s}text' % SVG_NS, x='%.2f' % x_pt,
 		y='%.2f' % (y_pt + LETTER_PT), style='font-family:%s;font-size:%gpx;'
@@ -327,13 +347,8 @@ def assemble(figure, layout, manifest, args, out_dir):
 	px = lambda mm: int(round(mm / MM_PER_INCH * DPI))
 	canvas = Image.new('RGB', (px(width_mm), px(height_mm)), 'white')
 	draw = ImageDraw.Draw(canvas)
-	try:
-		font = ImageFont.truetype('/System/Library/Fonts/Supplemental/'
-			'Arial Bold.ttf', int(LETTER_PT / 72 * DPI))
-		small = ImageFont.truetype('/System/Library/Fonts/Supplemental/'
-			'Arial.ttf', int(6 / 72 * DPI))
-	except OSError:
-		font = small = ImageFont.load_default()
+	font = pil_font(LETTER_PT, bold=True)
+	small = pil_font(6.0)
 	placed, notes = [], []
 
 	for slot in slots:

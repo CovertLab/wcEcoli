@@ -28,7 +28,9 @@ from wholecell.analysis import gfp_paper_data
 from wholecell.analysis import gfp_paper_style as style
 
 RBS = 0
-BAR_WIDTH = 0.22               # in expression-factor units on the x axis
+BAR_WIDTH = 0.6                # promoters are evenly spaced, one unit apart
+# Short, so it fits under each of the two narrow parts.
+PROMOTER_LABEL = 'promoter'
 
 
 class Plot(variantAnalysisPlot.VariantAnalysisPlot):
@@ -48,8 +50,9 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 
 		# gfp mRNA
 		fig, ax = plt.subplots(figsize=style.panel_size('single', 1.1, 0.5))
-		self._bars(ax, designs, designs['gfp_mrna'])
-		style.promoter_axis(ax, designs['promoter'])
+		at = style.promoter_axis(ax, designs['promoter'], PROMOTER_LABEL,
+			even=True)
+		self._bars(ax, designs, designs['gfp_mrna'], at)
 		ax.set_ylim(bottom=0)
 		ax.set_ylabel('gfp mRNA (copies)')
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__, 'mrna'),
@@ -61,11 +64,12 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 
 		# growth relative to control
 		fig, ax = plt.subplots(figsize=style.panel_size('single', 1.1, 0.5))
-		self._bars(ax, designs, designs['relative_growth_rate'],
+		at = style.promoter_axis(ax, designs['promoter'], PROMOTER_LABEL,
+			even=True)
+		self._bars(ax, designs, designs['relative_growth_rate'], at,
 			error=designs['relative_growth_rate_ci95'])
 		ax.axhline(1.0, color=style.INK_MUTED, linestyle=(0, (4, 3)),
 			linewidth=0.8, zorder=1)
-		style.promoter_axis(ax, designs['promoter'])
 		ax.set_ylim(0, max(1.2, float(np.nanmax(
 			designs['relative_growth_rate'] + designs[
 			'relative_growth_rate_ci95'].fillna(0))) * 1.05))
@@ -83,12 +87,13 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			== gfp_paper_data.CONTROL_VARIANT]['doubling_time_min']
 		reference = float(control.iloc[0]) if len(control) else np.nan
 		fig, ax = plt.subplots(figsize=style.panel_size('single', 1.1, 0.5))
-		self._bars(ax, designs, designs['doubling_time_min'],
+		at = style.promoter_axis(ax, designs['promoter'], PROMOTER_LABEL,
+			even=True)
+		self._bars(ax, designs, designs['doubling_time_min'], at,
 			error=designs['doubling_time_min_ci95'])
 		if np.isfinite(reference):
 			ax.axhline(reference, color=style.INK_MUTED,
 				linestyle=(0, (4, 3)), linewidth=0.8, zorder=1)
-		style.promoter_axis(ax, designs['promoter'])
 		ax.set_ylim(0, float(np.nanmax(np.append(designs['doubling_time_min']
 			+ designs['doubling_time_min_ci95'].fillna(0), reference)))
 			* 1.15)
@@ -103,19 +108,23 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			**provenance)
 
 	@staticmethod
-	def _bars(ax, designs, heights, error=None):
-		"""Bars at each promoter, hollow for marked designs (see FAILED_LABEL)."""
+	def _bars(ax, designs, heights, at, error=None):
+		"""
+		Bars at each promoter's x position (`at`, from promoter_axis), hollow
+		for marked designs (see FAILED_LABEL).
+		"""
 		color = style.rbs_color(RBS)
-		for (_, row), height in zip(designs.iterrows(), heights):
+		x = np.array([at[float(p)] for p in designs['promoter']])
+		for (_, row), xi, height in zip(designs.iterrows(), x, heights):
 			if not np.isfinite(height):
 				continue
 			failed = bool(row['failed'])
-			ax.bar(row['promoter'], height, width=BAR_WIDTH,
+			ax.bar(xi, height, width=BAR_WIDTH,
 				color='white' if failed else color, edgecolor=style.COLORS[
 				'gfp'], linewidth=0.8, zorder=2)
 		if error is not None:
 			ok = np.isfinite(heights) & np.isfinite(error)
-			ax.errorbar(designs['promoter'][ok], heights[ok],
+			ax.errorbar(x[ok], heights[ok],
 				yerr=error[ok], fmt='none', ecolor=style.INK, elinewidth=0.7,
 				capsize=1.5, zorder=3)
 

@@ -44,8 +44,10 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		values = np.concatenate([d[COLUMN].values for d in drawn]) if drawn \
 			else None
 		style.log_axis(ax, 'y', 40, 900, data=values)
-		ax.set_ylabel('spacing between RNAPs on gfp (nt)')
-		style.legend_with_failed(ax, any_failed, loc='upper right')
+		# Parallels 3E's label; the longer wording did not fit at print size.
+		ax.set_ylabel('RNAP spacing\non gfp (nt)')
+		# Under the panel: inside the axes it sat on the curves.
+		style.legend_with_failed(ax, any_failed, below=True, ncol=4)
 
 		variants = sorted(int(v) for d in drawn for v in d['variant'])
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),

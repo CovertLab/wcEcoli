@@ -67,7 +67,8 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		if designs['failed'].any():
 			handles.append(style.failed_legend_handle())
 			labels.append(style.FAILED_LABEL)
-		ax.legend(handles, labels, loc='upper left')
+		# Under the panel: inside the axes it covered the top points.
+		style.legend_below(fig, handles, labels, ncol=2)
 
 		variants = sorted(int(v) for v in designs['variant'])
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),

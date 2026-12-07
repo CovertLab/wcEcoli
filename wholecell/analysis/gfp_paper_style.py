@@ -112,21 +112,29 @@ def rbs_color(rbs: float, all_rbs: Optional[Sequence[float]] = None) -> str:
 	return to_hex(ramp(float(np.clip(position, 0, 1))))
 
 
-def promoter_axis(ax, factors: Sequence[float], label: str = 'promoter strength'):
+def promoter_axis(ax, factors: Sequence[float], label: str = 'promoter strength',
+		even: bool = False) -> Dict[float, float]:
 	"""
-	Promoter strength on the x axis at its true spacing.
+	Promoter strength on the x axis.
 
-	Expression factors are already log10 multipliers, so plotting at the
-	factor itself is a log axis: 8.33 and 8.66 sit a third and two thirds of
-	the way from 8 to 9, as they should.
+	By default at its true spacing: expression factors are already log10
+	multipliers, so plotting at the factor itself is a log axis, and 8.33 and
+	8.66 sit a third and two thirds of the way from 8 to 9. even=True spaces
+	the promoters evenly instead, as categories, for narrow bar panels where
+	true spacing crowds the labels together.
+
+	Returns:
+		{expression factor: x position}, to place bars or points with
 	"""
 	from wholecell.analysis import gfp_paper_constants
 	ticks = sorted(set(float(f) for f in factors))
-	ax.set_xticks(ticks)
+	positions = {f: float(i) if even else f for i, f in enumerate(ticks)}
+	ax.set_xticks([positions[f] for f in ticks])
 	ax.set_xticklabels([gfp_paper_constants.promoter_label(f) for f in ticks])
-	pad = 0.25
-	ax.set_xlim(ticks[0] - pad, ticks[-1] + pad)
+	pad = 0.6 if even else 0.25
+	ax.set_xlim(positions[ticks[0]] - pad, positions[ticks[-1]] + pad)
 	ax.set_xlabel(label)
+	return positions
 
 
 def log_axis(ax, which: str, lo: float, hi: float, data=None,
@@ -307,7 +315,7 @@ def design_heatmap(ax, designs, column: str, cmap, vmin: float, vmax: float,
 		if not np.isfinite(value):
 			ax.add_patch(Rectangle((i - 0.46, j - 0.46), 0.92, 0.92,
 				facecolor='white', edgecolor=INK_MUTED, linewidth=0.6,
-				hatch='////'))
+				hatch=FAILED_HATCH))
 			if annotate:
 				ax.text(i, j, '\u2013', ha='center', va='center',
 					fontsize=FONT_SIZES['annotation'], color=INK_MUTED)
@@ -317,13 +325,18 @@ def design_heatmap(ax, designs, column: str, cmap, vmin: float, vmax: float,
 		face = cmap(norm(value))
 		ax.add_patch(Rectangle((i - 0.46, j - 0.46), 0.92, 0.92,
 			facecolor=face, edgecolor='white', linewidth=0.6,
-			hatch='////' if row['failed'] else None))
+			hatch=FAILED_HATCH if row['failed'] else None))
 		if annotate:
+			from matplotlib import patheffects
 			r, g, b = to_rgb(face)
 			light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
+			# On a hatched cell, outline the number in the cell's own colour
+			# so the hatch lines stop short of it and it stays legible.
+			effects = ([patheffects.withStroke(linewidth=3.5,
+				foreground=face)] if row['failed'] else None)
 			ax.text(i, j, fmt(value), ha='center', va='center',
 				fontsize=FONT_SIZES['annotation'],
-				color=INK if light else 'white')
+				color=INK if light else 'white', path_effects=effects)
 	ax.set_xlim(-0.5, len(promoters) - 0.5)
 	ax.set_ylim(-0.5, len(rbs_values) - 0.5)
 	ax.set_xticks(range(len(promoters)))
@@ -352,7 +365,7 @@ def hatched_legend_handle(label: Optional[str] = None):
 	"""A hatched swatch, the heatmap form of failed_legend_handle."""
 	from matplotlib.patches import Patch
 	label = FAILED_LABEL if label is None else label
-	return Patch(facecolor='white', edgecolor=INK_MUTED, hatch='////',
+	return Patch(facecolor='white', edgecolor=INK_MUTED, hatch=FAILED_HATCH,
 		linewidth=0.6, label=label)
 
 
@@ -503,6 +516,8 @@ def apply() -> None:
 		'lines.linewidth': 1.2,
 		'lines.markersize': 3.5,
 		'legend.frameon': False,
+		# Thin hatching, so the numbers in hatched heatmap cells stay legible.
+		'hatch.linewidth': 0.5,
 		# Constrained layout keeps axis labels inside the figure; a tight
 		# bounding box alone clips a y label taller than its axes.
 		'figure.constrained_layout.use': True,
@@ -527,6 +542,8 @@ def apply() -> None:
 # The survivor counts go into the panel's metadata whenever any lineage was
 # lost. Per-cycle panels instead draw each cycle of a lost lineage hollow,
 # labelled LINEAGE_FAILED_LABEL.
+# The heatmap form of the hollow marker, sparse enough to read numbers through.
+FAILED_HATCH = '//'
 FAILED_LABEL = 'over %g%% of lineages failed' % (
 	100 * C.FAILED_LINEAGE_FRACTION)
 LINEAGE_FAILED_LABEL = 'cycles from lineages that failed'
