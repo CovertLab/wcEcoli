@@ -64,3 +64,4 @@
 "TU0-14533"	"Non-canonical rRNA transcription unit"
 "TU0-4242"	"Transcription unit ends before gene does"
 "TU0-8513"	"Transcription unit ends before gene does"
+"TU0-198747"	"As of 12/5/26, EcoCyc lists no promoter for hisGDCBHAFI and only RNA-seq evidence for it. It starts at hisG just past the his attenuator, so it is the readthrough part of the hisLp transcript (hisLGDCBHAFI, TU00285), not an initiation site."

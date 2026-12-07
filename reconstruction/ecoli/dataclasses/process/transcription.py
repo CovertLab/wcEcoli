@@ -31,6 +31,11 @@ PPGPP_CONC_UNITS = units.umol / units.L
 # (this is a guard against dividing by ~0, e.g. TUs with zero expression)
 RPROT_RRNA_MIN_PROB = 1e-12
 PRINT_VALUES = False  # print values for supplemental table if True
+# Leader peptide genes of the attenuated operons. Attenuation fold changes are
+# applied only to TUs whose transcription starts upstream of one of these
+# leaders and that cover the attenuated cistron downstream of it. TUs from
+# promoters inside an operon start past the attenuator.
+ATTENUATION_LEADER_GENES = ('ilvL', 'trpL', 'hisL', 'thrL', 'leuL', 'ivbL', 'pheM')
 
 
 class TranscriptionDirectionError(Exception):
@@ -1557,18 +1562,53 @@ class Transcription(object):
 		"""
 		Load fold changes related to transcriptional attenuation.
 		"""
+		# Transcription start and strand of each RNA (TU, or a single cistron
+		# not covered by a TU), and the start of each gene:
+		gene_by_cistron_id = {g['rna_ids'][0]: g for g in raw_data.genes}
+		tu_by_id = {tu['id']: tu for tu in raw_data.transcription_units}
+
+		def start_of(feature):
+			return feature['left_end_pos'] if feature['direction'] == '+' else feature['right_end_pos']
+
+		leaders = {g['symbol']: g for g in raw_data.genes
+			if g['symbol'] in ATTENUATION_LEADER_GENES}
+
+		def leader_upstream(rna_id, cistron_id):
+			"""
+			Leader gene between the RNA's transcription start and the
+			cistron's start, on the same strand (None if there is none).
+			"""
+			rna = tu_by_id.get(rna_id[:-3], gene_by_cistron_id.get(rna_id[:-3]))
+			forward = rna['direction'] == '+'
+			rna_start = start_of(rna)
+			cistron_start = start_of(gene_by_cistron_id[cistron_id])
+			for symbol, leader in leaders.items():
+				if (leader['direction'] == '+') != forward:
+					continue
+				leader_start = start_of(leader)
+				if (rna_start <= leader_start <= cistron_start if forward
+						else rna_start >= leader_start >= cistron_start):
+					return symbol
+			return None
+
 		# Load data from file
 		aa_rna_pair_to_log_fcs = {}
+		rna_id_to_leader = {}
 		gene_symbol_to_cistron_id = {g['symbol']: g['rna_ids'][0] for g in raw_data.genes}
 		for row in raw_data.transcriptional_attenuation:
 			trna_aa = row['tRNA'].split('-')[1].upper() + '[c]'
 			gene = row['Target']
 			cistron_id = gene_symbol_to_cistron_id[gene]
 
-			# Map FC to all RNAs that cover the cistron
+			# Map FC to the RNAs that cover the cistron and start upstream of
+			# its operon's leader:
 			rna_indexes_with_cistron = self.cistron_id_to_rna_indexes(cistron_id)
 			for rna_idx in rna_indexes_with_cistron:
 				rna_id = self.rna_data['id'][rna_idx]
+				leader = leader_upstream(rna_id, cistron_id)
+				if leader is None:
+					continue
+				rna_id_to_leader[rna_id] = leader
 				if (trna_aa, self.rna_data['id'][rna_idx]) in aa_rna_pair_to_log_fcs:
 					aa_rna_pair_to_log_fcs[(trna_aa, rna_id)].append(row['log2 FC'])
 				else:
@@ -1597,6 +1637,9 @@ class Transcription(object):
 			i = trna_to_row[trna]
 			j = rna_to_col[cistron_id]
 			self._attenuation_rna_fold_changes[i, j] = fc
+
+		# Record the leader of each attenuated RNA:
+		self.attenuation_leaders = np.array([rna_id_to_leader[r] for r in self.attenuated_rna_ids])
 
 		# Attenuated cistron index mapping
 		self.attenuated_rna_indices = np.array([self._rna_id_to_index[r] for r in self.attenuated_rna_ids])
