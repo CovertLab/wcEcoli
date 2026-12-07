@@ -1986,7 +1986,12 @@ class Transcription(object):
 		# delta_prob_with_ppgpp[j, i] = delta_prob[j, i] / basal_prob[j]
 		# (divides by 1 where basal_prob is 0). Multiplying by
 		# p_promoter_bound (@ below) collapses it into one value per TU.
-		delta_prob_with_ppgpp = sim_data.process.transcription_regulation.get_delta_prob_matrix(ppgpp=True)
+		# With ratio_form_for_zero_alpha, TUs with alpha = 0 instead get
+		# effects relative to their basal TF term and a curve weight of 0
+		# (see TranscriptionRegulation.get_ppgpp_tf_terms). Other TUs are
+		# unchanged by this:
+		base_weight, delta_prob_with_ppgpp, _ = sim_data.process.transcription_regulation.get_ppgpp_tf_terms(
+			p_promoter_bound, self.rna_expression[condition] > 0)
 		# delta_with_ppgpp is the average basal TF effect as a relative
 		# change, which is the form used when ppGpp regulation is on. The
 		# relative change is fixed and does not depend on the ppGpp level.
@@ -2027,8 +2032,11 @@ class Transcription(object):
 		# value (e.g. float rounding) would blow the TU up to a huge
 		# probability that swamps all others after normalizing. Thus, those
 		# TUs keep their current probability to avoid this happening:
-		can_divide = (1 + delta_with_ppgpp) > 1e-6 # valid value mask
-		new_prob[can_divide] /= 1 + delta_with_ppgpp[can_divide]
+		# For ratio-form TUs (base_weight 0) the divisor is 1 by construction,
+		# so their curve is the measured basal expression:
+		tf_divisor = base_weight + delta_with_ppgpp
+		can_divide = tf_divisor > 1e-6 # valid value mask
+		new_prob[can_divide] /= tf_divisor[can_divide]
 		new_prob[~can_divide] = old_prob[~can_divide]
 		new_prob = normalize(new_prob)
 

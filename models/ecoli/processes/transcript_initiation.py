@@ -59,8 +59,29 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 				sim_data.process.transcription.attenuation_location[i]
 				for i in self.attenuated_rna_indices])
 		self.n_TUs = len(self.basal_prob)
-		self.delta_prob_matrix = sim_data.process.transcription_regulation.get_delta_prob_matrix(
-			dense=True, ppgpp=self.ppgpp_regulation)
+		if self.ppgpp_regulation:
+			# With ppGpp regulation, each TU's synthesis probability is
+			#     prob = curve * (base_weight + sum(delta_matrix * bound_TF))
+			# Get base_weight (0 for ratio-form TUs, 1 for all others) and the
+			# TF effects, using basal promoter-bound probabilities and basal
+			# expression, the same way the ParCa does (see
+			# TranscriptionRegulation.get_ppgpp_tf_terms).
+			transcription_regulation = sim_data.process.transcription_regulation
+			p_promoter_bound_basal = np.array([
+				sim_data.pPromoterBound['basal'][tf]
+				for tf in transcription_regulation.tf_ids])
+			self.ppgpp_base_weight, self.delta_prob_matrix, ratio_tus = (
+				transcription_regulation.get_ppgpp_tf_terms(
+					p_promoter_bound_basal,
+					sim_data.process.transcription.rna_expression['basal'] > 0,
+					dense=True))
+			# Ratio-form TUs have alpha = 0 but relative TF effects, so
+			# they must not use delta prob as an absolute probability
+			self.no_basal_prob &= ~ratio_tus
+		else:
+			self.ppgpp_base_weight = None
+			self.delta_prob_matrix = sim_data.process.transcription_regulation.get_delta_prob_matrix(
+				dense=True, ppgpp=self.ppgpp_regulation)
 
 		# Determine changes from genetic perturbations
 		self.genetic_perturbations = {}
@@ -150,7 +171,10 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 				ppgpp_scale = 1
 
 			# Calculate probabilities of the RNAP binding to each promoter
-			self.promoter_init_probs = (basal_prob[TU_index] + ppgpp_scale *
+			base_term = basal_prob[TU_index]
+			if self.ppgpp_base_weight is not None:
+				base_term = base_term * self.ppgpp_base_weight[TU_index]
+			self.promoter_init_probs = (base_term + ppgpp_scale *
 				np.multiply(self.delta_prob_matrix[TU_index, :], bound_TF).sum(axis=1))
 
 			if len(self.genetic_perturbations) > 0:

@@ -319,20 +319,34 @@ class SimulationDataEcoli(object):
 
 		ppgpp = self.growth_rate_parameters.get_ppGpp_conc(
 			self.condition_to_doubling_time[condition])
-		delta_prob = self.process.transcription_regulation.get_delta_prob_matrix(ppgpp=True)
+		transcription_regulation = self.process.transcription_regulation
+		p_promoter_bound_basal = np.array([
+			self.pPromoterBound['basal'][tf]
+			for tf in transcription_regulation.tf_ids
+			])
+		# Expression in this condition is
+		#     curve * (base_weight + sum(delta_prob * P_bound in condition)) / factor
+		# with base_weight 0 for ratio-form TUs and 1 for all others. The terms
+		# come from basal promoter-bound probabilities and basal expression,
+		# the same way as in TranscriptInitiation (see
+		# TranscriptionRegulation.get_ppgpp_tf_terms).
+		base_weight, delta_prob, ratio_tus = transcription_regulation.get_ppgpp_tf_terms(
+			p_promoter_bound_basal,
+			self.process.transcription.rna_expression['basal'] > 0)
 		p_promoter_bound = np.array([
 			self.pPromoterBound[condition][tf]
-			for tf in self.process.transcription_regulation.tf_ids
+			for tf in transcription_regulation.tf_ids
 			])
 		delta = delta_prob @ p_promoter_bound
 		prob, factor = self.process.transcription.synth_prob_from_ppgpp(
 			ppgpp, self.process.replication.get_average_copy_number)
-		rna_expression = prob * (1 + delta) / factor
+		rna_expression = prob * (base_weight + delta) / factor
 
 		# For cases with no basal ppGpp expression, assume the delta prob is the
 		# same as without ppGpp control. Delta prob is only an absolute probability
 		# change for TUs without basal prob since it is otherwise relative to basal prob.
-		mask = (prob == 0) & (self.process.transcription_regulation.basal_prob == 0)
+		# Ratio-form TUs have alpha = 0 but relative TF effects, so they are excluded.
+		mask = (prob == 0) & (transcription_regulation.basal_prob == 0) & ~ratio_tus
 		rna_expression[mask] = delta[mask] / factor[mask]
 
 		rna_expression[rna_expression < 0] = 0

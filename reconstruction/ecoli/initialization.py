@@ -850,7 +850,24 @@ def initialize_transcription(bulkMolCntr, uniqueMolCntr, sim_data, randomState,
 		if trna_attenuation:
 			basal_prob[sim_data.process.transcription.attenuated_rna_indices] += sim_data.process.transcription.attenuation_basal_prob_adjustments
 	n_TUs = len(basal_prob)
-	delta_prob_matrix = sim_data.process.transcription_regulation.get_delta_prob_matrix(dense=True, ppgpp=ppgpp_regulation)
+	if ppgpp_regulation:
+		# Same curve weight and TF effects as TranscriptInitiation (see
+		# TranscriptionRegulation.get_ppgpp_tf_terms)
+		transcription_regulation = sim_data.process.transcription_regulation
+		p_promoter_bound_basal = np.array([
+			sim_data.pPromoterBound['basal'][tf]
+			for tf in transcription_regulation.tf_ids])
+		ppgpp_base_weight, delta_prob_matrix, ratio_tus = (
+			transcription_regulation.get_ppgpp_tf_terms(
+				p_promoter_bound_basal,
+				sim_data.process.transcription.rna_expression['basal'] > 0,
+				dense=True))
+		# Ratio-form TUs have alpha = 0 but relative TF effects, so they
+		# must not use delta prob as an absolute probability
+		ppgpp_scale[(basal_prob[TU_index] == 0) & no_basal_prob & ratio_tus[TU_index]] = 0
+	else:
+		ppgpp_base_weight = None
+		delta_prob_matrix = sim_data.process.transcription_regulation.get_delta_prob_matrix(dense=True, ppgpp=ppgpp_regulation)
 
 	# Construct matrix that maps promoters to transcription units
 	TU_to_promoter = scipy.sparse.csr_matrix(
@@ -890,7 +907,10 @@ def initialize_transcription(bulkMolCntr, uniqueMolCntr, sim_data, randomState,
 	idx_rnap = np.where(sim_data.process.transcription.rna_data['includes_RNAP'])[0]
 
 	# Calculate probabilities of the RNAP binding to the promoters
-	promoter_init_probs = (basal_prob[TU_index] + ppgpp_scale *
+	base_term = basal_prob[TU_index]
+	if ppgpp_base_weight is not None:
+		base_term = base_term * ppgpp_base_weight[TU_index]
+	promoter_init_probs = (base_term + ppgpp_scale *
 		np.multiply(delta_prob_matrix[TU_index, :], bound_TF).sum(axis=1))
 
 	if len(genetic_perturbations) > 0:
