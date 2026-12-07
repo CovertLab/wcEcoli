@@ -50,6 +50,7 @@ class GrowthLimits(wholecell.listeners.listener.Listener):
 
 		# For charging function
 		self.synthetase_conc = np.zeros(n_aa, np.float64)
+		self.synthetase_atp_saturation = np.ones(n_aa, np.float64)
 		self.uncharged_trna_conc = np.zeros(n_aa, np.float64)
 		self.charged_trna_conc = np.zeros(n_aa, np.float64)
 		self.aa_conc = np.zeros(n_aa, np.float64)
@@ -105,6 +106,7 @@ class GrowthLimits(wholecell.listeners.listener.Listener):
 			'aaAllocated': 'aaIds',
 			'aasUsed': 'aaIds',
 			'synthetase_conc': 'aaIds',
+			'synthetase_atp_saturation': 'aaIds',
 			'uncharged_trna_conc': 'aaIds',
 			'charged_trna_conc': 'aaIds',
 			'aa_conc': 'aaIds',
@@ -152,6 +154,7 @@ class GrowthLimits(wholecell.listeners.listener.Listener):
 			aaAllocated = self.aaAllocated,
 			aasUsed = self.aasUsed,
 			synthetase_conc = self.synthetase_conc,
+			synthetase_atp_saturation = self.synthetase_atp_saturation,
 			uncharged_trna_conc = self.uncharged_trna_conc,
 			charged_trna_conc = self.charged_trna_conc,
 			aa_conc = self.aa_conc,

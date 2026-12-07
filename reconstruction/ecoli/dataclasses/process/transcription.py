@@ -1448,12 +1448,16 @@ class Transcription(object):
 						aa = 'MET'
 					trna_kms[aa] = trna_kms.get(aa, []) + [km]
 
-		# Curated synthetase KMs (Dykeman 2025, trna_synthetase_kms.tsv) replace
-		# the averages above for the amino acids they cover
+		# Curated synthetase KMs (Dykeman 2025, trna_synthetase_kms.tsv)
+		# overwrite the averages from metabolism_kinetics.tsv above. The
+		# table covers all 20 charged amino acids, so the averages are then only
+		# a fallback for amino acids not listed. ATP Kms are extracted as well:
+		atp_kms = {}
 		for row in raw_data.trna_synthetase_kms:
 			aa = row['amino acid']
 			aa_kms[aa] = [row['KM, amino acid']]
 			trna_kms[aa] = [row['KM, tRNA']]
+			atp_kms[aa] = row['KM, ATP']
 
 		# Save average KM values and use the default value if no data is available
 		km_units = units.umol / units.L
@@ -1464,6 +1468,11 @@ class Transcription(object):
 			average_trna_kms.append(np.mean(trna_kms.get(aa_id, sim_data.constants.Km_synthetase_uncharged_trna)).asNumber(km_units))
 		self.aa_kms = km_units * np.array(average_aa_kms)
 		self.trna_kms = km_units * np.array(average_trna_kms)
+		# ATP KMs for aminoacylation (amino acid order). Amino acids without a
+		# value (selenocysteine, not charged) get 0, so their ATP saturation is 1.
+		self.atp_kms = km_units * np.array([
+			atp_kms[aa_id].asNumber(km_units) if aa_id in atp_kms else 0.
+			for aa_id in aa_names_without_tag])
 
 		# Measured synthetase kcats and optimized copies per cell (Dykeman 2025,
 		# trna_synthetase_kcats.tsv), used by the ParCa charging fit to set

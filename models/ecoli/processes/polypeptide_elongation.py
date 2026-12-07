@@ -421,6 +421,15 @@ class SteadyStateElongationModel(TranslationSupplyElongationModel):
 		self.charging_molecules = self.process.bulkMoleculesView(self.charging_molecule_names)
 		self.synthetases = self.process.bulkMoleculesView(self.synthetase_names)
 
+		# ATP saturation of each synthetase, ATP/(KM_ATP + ATP), scales its
+		# concentration in the charging solve. sim_data objects built before
+		# ATP KMs were added have no atp_kms (so no scaling for those). A KM
+		# of 0 (selenocysteine) also gives 1.
+		self.atp = self.process.bulkMoleculeView('ATP[c]')
+		atp_kms = getattr(transcription, 'atp_kms', None)
+		self.synthetase_atp_kms = (atp_kms.asNumber(CONC_UNITS) if atp_kms is not None
+			else np.zeros(len(self.aaNames)))
+
 		# ppGpp synthesis
 		self.ppgpp_reaction_metabolites = self.process.bulkMoleculesView(metabolism.ppgpp_reaction_metabolites)
 		self.rela = self.process.bulkMoleculeView(molecule_ids.RelA)
@@ -536,8 +545,13 @@ class SteadyStateElongationModel(TranslationSupplyElongationModel):
 
 		# Calculate steady state tRNA levels and resulting elongation rate
 		self.charging_params['max_elong_rate'] = self.elongation_rate()
+		atp_conc = (self.counts_to_molar * self.atp.total_count()).asNumber(CONC_UNITS)
+		with np.errstate(divide='ignore', invalid='ignore'):
+			atp_saturation = np.where(self.synthetase_atp_kms > 0,
+				atp_conc / (self.synthetase_atp_kms + atp_conc), 1.)
+		self.process.writeToListener('GrowthLimits', 'synthetase_atp_saturation', atp_saturation)
 		fraction_charged, v_rib, synthesis_in_charging, import_in_charging, export_in_charging = calculate_trna_charging(
-			synthetase_conc,
+			synthetase_conc * atp_saturation,
 			uncharged_trna_conc,
 			charged_trna_conc,
 			aa_conc,

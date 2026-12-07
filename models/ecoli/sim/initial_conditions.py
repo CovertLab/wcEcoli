@@ -82,6 +82,16 @@ def initialize_trna_charging(sim_data, states, variable_elongation):
 	_, aas_in_sequences = np.unique(sim_data.process.translation.translation_sequences, return_counts=True)
 	f = aas_in_sequences[1:] / np.sum(aas_in_sequences[1:])
 
+	# Scale each synthetase's concentration by its ATP saturation,
+	# ATP/(KM_ATP + ATP), at the starting ATP level, so the initial charging
+	# estimate matches the charging solve in polypeptide_elongation.py:
+	atp_kms = getattr(transcription, 'atp_kms', None)
+	if atp_kms is not None:
+		atp_conc = counts_to_molar * bulk_molecules.count('ATP[c]')
+		atp_saturation = (atp_conc / (atp_kms + atp_conc)).asNumber()
+		atp_saturation[atp_kms.asNumber() == 0] = 1.
+		synthetase_conc = synthetase_conc * atp_saturation
+
 	# Estimate initial charging state
 	charging_params = get_charging_params(sim_data, variable_elongation=variable_elongation)
 	fraction_charged, *_ = calculate_trna_charging(synthetase_conc, uncharged_trna_conc,

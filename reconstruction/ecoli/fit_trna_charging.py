@@ -281,6 +281,21 @@ def condition_charging_state(sim_data, condition):
 		media_id=nutrients)
 	aa_conc = np.array([conc[aa].asNumber(UM) for aa in aa_ids])
 
+	# Calculate each synthetase's ATP saturation, ATP/(KM_ATP + ATP), at this
+	# condition's target ATP concentration, and store it in the condition state
+	# under 'atp_saturation'. The charging fit multiplies the synthetase
+	# concentrations by it (steady_state_charging and the supply fit), the same
+	# way the simulation scales them in each step in polypeptide_elongation.py.
+	# sim_data built before ATP KMs were added has no atp_kms, so the
+	# saturation is 1 (no scaling).
+	atp = conc['ATP[c]'].asNumber(UM)
+	atp_kms = getattr(transcription, 'atp_kms', None)
+	if atp_kms is None:
+		atp_saturation = np.ones(len(aa_ids))
+	else:
+		atp_kms = atp_kms.asNumber(UM)
+		atp_saturation = np.where(atp_kms > 0, atp / (atp_kms + atp), 1.)
+
 	# Amino acids used by translation (dilution plus degradation) and released
 	# by protein degradation, per amino acid. The expected container has
 	# already formed complexes, so dilution counts every monomer, free or in
@@ -350,6 +365,8 @@ def condition_charging_state(sim_data, condition):
 		'dry_mass': dry_mass,
 		'total_trna': total_trna,
 		'synthetase': synthetase,
+		'atp': atp,
+		'atp_saturation': atp_saturation,
 		'rela': rela,
 		'spot': spot,
 		'ribosome': ribosome,
@@ -387,7 +404,7 @@ def steady_state_charging(sim_data, state, include_recycled=True):
 	n_aas = len(mask)
 	n_masked = int(mask.sum())
 	to_um = state['to_um']
-	synthetase = state['synthetase'][mask]
+	synthetase = (state['synthetase'] * state['atp_saturation'])[mask]
 	synthetase_rate = p['kS']
 	if np.ndim(synthetase_rate):
 		synthetase_rate = np.asarray(synthetase_rate, dtype=float)[mask]
@@ -575,8 +592,10 @@ def set_synthetase_kcats_from_capacity(sim_data,
 			else:
 				pool_saturation = 1.0
 			with np.errstate(divide='ignore', invalid='ignore'):
+				# ATP saturation at the condition's reference ATP, as for the
+				# amino acid pools, so the margin holds at normal ATP:
 				floor = MEASURED_HEADROOM_MULTIPLIER * measured_headroom[condition] * demand / (
-					state['synthetase'] * pool_saturation)
+					state['synthetase'] * pool_saturation * state['atp_saturation'])
 			floor[~np.isfinite(floor) | ~state['charging_mask']] = 0.0
 			floors[condition] = floor
 			kcats[has_data] = np.fmax(kcats[has_data], floor[has_data])
