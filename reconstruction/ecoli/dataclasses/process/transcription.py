@@ -36,6 +36,18 @@ PRINT_VALUES = False  # print values for supplemental table if True
 # leaders and that cover the attenuated cistron downstream of it. TUs from
 # promoters inside an operon start past the attenuator.
 ATTENUATION_LEADER_GENES = ('ilvL', 'trpL', 'hisL', 'thrL', 'leuL', 'ivbL', 'pheM')
+# Leaders with multivalent attenuation: the transcript reads through
+# (no early termination) when any one of the leader's amino acids is
+# short, and terminates early only when all of them are plentiful.
+# ilvL: ilvGMEDA responds to Ile, Leu and Val this way (Lawther and Hatfield
+# 1980, and EcoCyc ilvL).
+# thrL: thrABC responds to Thr and Ile (Freundlich 1963, Gardner 1979, and
+# Lynn et al. 1987). ivbL: ilvBN responds to Val and Leu, not Ile (leader
+# codons, Friden et al. 1982, and Hauser and Hatfield 1983).
+# TUs led by these use stop = prod_i (1 - r_i) over their tRNA terms (other
+# TUs keep stop = 1 - prod_i r_i, where r_i = exp(k_i x charged tRNA_i)).
+MULTIVALENT_ATTENUATION_LEADERS = ('ilvL', 'thrL', 'ivbL')
+ATTENUATION_CONC_UNITS = units.umol / units.L
 
 
 class TranscriptionDirectionError(Exception):
@@ -1638,8 +1650,10 @@ class Transcription(object):
 			j = rna_to_col[cistron_id]
 			self._attenuation_rna_fold_changes[i, j] = fc
 
-		# Record the leader of each attenuated RNA:
+		# Record the leader of each attenuated RNA and whether its attenuation
+		# is multivalent:
 		self.attenuation_leaders = np.array([rna_id_to_leader[r] for r in self.attenuated_rna_ids])
+		self.attenuation_multivalent = np.isin(self.attenuation_leaders, MULTIVALENT_ATTENUATION_LEADERS)
 
 		# Attenuated cistron index mapping
 		self.attenuated_rna_indices = np.array([self._rna_id_to_index[r] for r in self.attenuated_rna_ids])
@@ -1702,14 +1716,27 @@ class Transcription(object):
 					conc = conc * (aa_from_trna.T @ charged_fraction[nutrients])
 			return conc
 
-		k_units = units.umol / units.L
+		k_units = ATTENUATION_CONC_UNITS
 		trna_conc = self.aa_from_trna @ get_trna_conc('with_aa').asNumber(k_units)
 
-		# Calculate constant for stop probability
-		self.attenuation_k = np.zeros_like(self._attenuation_rna_fold_changes)
-		for i, j in zip(*np.where(self._attenuation_rna_fold_changes != 1)):
-			k = trna_conc[i] / np.log(self._attenuation_rna_fold_changes[i, j])
-			self.attenuation_k[i, j] = 1/k
+		# Constants for the stop probability, calibrated on with_aa charged
+		# tRNA. Each fold change is read as the with_aa readthrough.
+		# Single-valent: each tRNA term i gets readthrough r_i = FC_i, so the
+		# TU's readthrough is the product of its FCs.
+		# Multivalent: shortage of any one tRNA fully relieves attenuation,
+		# so each tRNA's FC estimates the same with_aa readthrough R. R is
+		# their geometric mean, and the stop is shared equally by the n terms:
+		# r_i = 1 - (1 - R)^(1/n), so that prod_i (1 - r_i) = 1 - R.
+		fold_changes = self._attenuation_rna_fold_changes
+		self.attenuation_k = np.zeros_like(fold_changes)
+		for j in range(fold_changes.shape[1]):
+			rows = np.where(fold_changes[:, j] != 1)[0]
+			if self.attenuation_multivalent[j]:
+				readthrough = np.exp(np.mean(np.log(fold_changes[rows, j])))
+				term_readthrough = np.full(len(rows), 1 - (1 - readthrough) ** (1 / len(rows)))
+			else:
+				term_readthrough = fold_changes[rows, j]
+			self.attenuation_k[rows, j] = np.log(term_readthrough) / trna_conc[rows]
 		self.attenuation_k = 1 / k_units * self.attenuation_k
 
 		# Adjust basal synthesis probabilities to account for less synthesis
@@ -1735,12 +1762,22 @@ class Transcription(object):
 		"""
 		Calculate the probability of a transcript stopping early due to attenuation.
 
+		Each tRNA term i of an attenuated RNA has readthrough
+		r_i = exp(k_i x charged tRNA_i). Single-valent RNAs stop unless every
+		term reads through (stop = 1 - prod_i r_i). Multivalent RNAs stop only
+		if every term stops (stop = prod_i (1 - r_i)), so a shortage of any one
+		amino acid lets the transcript read through.
+
 		TODO:
 			Consider a maximum stop probability factor (eg can only attenuate up to 90% of RNAs)
 		"""
 
-		trna_by_aa = units.matmul(self.aa_from_trna, trna_conc)
-		return 1 - np.exp(units.strip_empty_units(trna_by_aa @ self.attenuation_k))
+		trna_by_aa = units.matmul(self.aa_from_trna, trna_conc).asNumber(ATTENUATION_CONC_UNITS)
+		k = self.attenuation_k.asNumber(1 / ATTENUATION_CONC_UNITS)
+		readthrough = np.exp(k * trna_by_aa[:, None])  # 1 where an RNA has no term
+		stop_single = 1 - readthrough.prod(axis=0)
+		stop_multi = np.where(k != 0, 1 - readthrough, 1).prod(axis=0)
+		return np.where(self.attenuation_multivalent, stop_multi, stop_single)
 
 	def _build_elongation_rates(self, raw_data, sim_data):
 		self.stable_RNA_elongation_rate = sim_data.constants.RNAP_elongation_rate_for_stable_RNA.asNumber(units.nt / units.s)
