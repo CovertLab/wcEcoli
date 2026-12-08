@@ -36,6 +36,27 @@ REVERSE_REACTION_ID = '{{}}{}'.format(REVERSE_TAG)
 ENZYME_REACTION_ID = '{}__{}'
 
 VERBOSE = False
+# The amino acid supply fit uses hysteresis on its uptake-factor grid so that
+# the tRNA charging loop in ParCa converges (see set_mechanistic_supply_constants).
+# If the setting below is 1 (the default), the grid point chosen on the previous
+# pass is kept if it is still feasible and within one grid step of the new best
+# point. The supply fit runs more than once in the ParCa:
+# fit_charging_attenuation_and_ppgpp (fit_trna_charging.py) runs it once, then
+# loops over tRNA charging, attenuation and the supply fit until the charged
+# fraction stops changing, rerunning it on every pass because attenuation
+# changes its inputs. At a kcat_rev >= 0 feasibility edge, the first feasible
+# grid point can move by one step from tiny input changes between passes, which
+# flips kcat_rev between about 0 and one grid step's worth, and the loop cycles
+# instead of converging (and can cause the ParCa to run until it hits the
+# iteration limit, which can take a lot of time).
+# Note that this only makes repeated fits converge; it does not make the fitted
+# kcat_rev values any more accurate. At a kcat_rev = 0 edge, the fit does not
+# determine kcat_rev, and with hysteresis it can end anywhere from 0 to about
+# two grid steps above zero, biased upward (a shift of the zero crossing past
+# the held point forces a step up, while a shift the other way leaves the held
+# point within one step of the new best, so it is kept). A fit that determines
+# kcat_rev at the edge would make this unnecessary.
+SUPPLY_FIT_HYSTERESIS_STEPS = 1
 
 
 class InvalidReactionDirectionError(Exception):
@@ -845,7 +866,8 @@ class Metabolism(object):
 		self.export_kcats_per_aa = kcat_export
 		self.import_kcats_per_aa = kcat_import
 
-	def set_mechanistic_supply_constants(self, sim_data, cell_specs, basal_container, with_aa_container):
+	def set_mechanistic_supply_constants(self, sim_data, cell_specs, basal_container, with_aa_container,
+			previous_factor_indices=None):
 		"""
 		Sets constants to determine amino acid supply during translation.  Used
 		with amino_acid_synthesis() and amino_acid_import() during simulations
@@ -861,6 +883,17 @@ class Metabolism(object):
 				container in the basal condition
 			with_aa_container (BulkObjectsContainer): average initialization
 				container in the with_aa condition
+			previous_factor_indices (Dict[str, int] | None): uptake-factor
+				grid index chosen for each amino acid by an earlier call (the
+				return value of that call). When given, an amino acid keeps
+				its earlier grid point if that point is still feasible and
+				within SUPPLY_FIT_HYSTERESIS_STEPS of the new best point, so
+				repeated fits (the tRNA charging/attenuation loop) do not flip
+				between neighboring grid points. None: plain grid argmin.
+
+		Returns:
+			Dict[str, int]: uptake-factor grid index chosen for each fitted
+			amino acid, to pass as previous_factor_indices on the next call
 
 		Sets class attributes:
 			aa_enzymes (np.ndarray[str]): enzyme ID with location tag for each
@@ -971,6 +1004,7 @@ class Metabolism(object):
 		rev_rates = {}
 		deg_rates = {}
 		calculated_uptake_rates = {}
+		chosen_factor_indices = {}
 		minimal_conc = conc('minimal')
 		with_aa_conc = conc('minimal_plus_amino_acids')
 
@@ -1142,11 +1176,15 @@ class Metabolism(object):
 			# It would be better to include all amino acids in an objective and solve for all
 			# kcats iteratively instead of solving for kcats for a single amino acid and then the next
 			best_objective = None
+			best_index = None
+			best_results = None
+			previous_index = (previous_factor_indices or {}).get(amino_acid)
+			previous_results = None
 			kcat_fwd = None
 			n_factors = 500
 			if VERBOSE:
 				print('uptake:')
-			for factor in np.logspace(-1, 1, n_factors):
+			for i, factor in enumerate(np.logspace(-1, 1, n_factors)):
 				results = calc_kcats(
 					aa_conc_basal, km_conc_basal, aa_conc_with_aa, km_conc_with_aa, kms,
 					km_reverse, km_degradation, ki, factor * measured_uptake_rates[amino_acid[:-3]])
@@ -1157,9 +1195,23 @@ class Metabolism(object):
 				if new_kcat_fwd >= 0 and new_kcat_rev >= 0:
 					new_objective = objective(amino_acid, factor * measured_uptake_rates[amino_acid[:-3]], new_kcat_fwd, new_kcat_rev)
 					if best_objective is None or new_objective < best_objective:
-						kcat_fwd, kcat_rev, fwd_rate, rev_rate, deg_rate, uptake = results
-						data['kcat'] = kcat_fwd * K_CAT_UNITS
+						best_results = results
+						best_index = i
 						best_objective = new_objective
+					if i == previous_index:
+						previous_results = results
+
+			# Hysteresis: keep the previous call's grid point if it is still
+			# feasible and next to the new best point (see
+			# SUPPLY_FIT_HYSTERESIS_STEPS description at the top of the file):
+			if best_results is not None:
+				chosen_index, chosen_results = best_index, best_results
+				if (previous_results is not None
+						and abs(best_index - previous_index) <= SUPPLY_FIT_HYSTERESIS_STEPS):
+					chosen_index, chosen_results = previous_index, previous_results
+				kcat_fwd, kcat_rev, fwd_rate, rev_rate, deg_rate, uptake = chosen_results
+				data['kcat'] = kcat_fwd * K_CAT_UNITS
+				chosen_factor_indices[amino_acid] = chosen_index
 
 			# Vary input parameters for kcat calculations for debugging purposes
 			if VERBOSE:
@@ -1267,6 +1319,8 @@ class Metabolism(object):
 			print(f'{self.max_specific_import_rates = }')
 			raise ValueError(f'Import rate was determined to be negative for {aas}.'
 				' Check input parameters like supply and synthesis or enzyme expression.')
+
+		return chosen_factor_indices
 
 	def get_pathway_enzyme_counts_per_aa(self, enzyme_counts: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
 		"""

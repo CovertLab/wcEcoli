@@ -496,21 +496,31 @@ def spot_factor_for_target(state, charging):
 		}
 
 
-def _fit_supply_and_ppgpp_kinetics(sim_data, cell_specs):
+def _fit_supply_and_ppgpp_kinetics(sim_data, cell_specs, previous_factor_indices=None):
 	"""
 	Amino acid supply constants and ppGpp kinetics spread from the current
 	expected bulk counts (same calls and order as final_adjustments).
+
+	Args:
+		previous_factor_indices (Dict[str, int] | None): supply-fit grid
+			indices returned by the previous call, for the fit's hysteresis
+			(see metabolism.set_mechanistic_supply_constants)
+
+	Returns:
+		Dict[str, int]: supply-fit grid indices chosen by this call
 	"""
 	metabolism = sim_data.process.metabolism
 	basal_container = create_expected_bulk_container(sim_data)
 	with_aa_container = create_expected_bulk_container(sim_data, condition='with_aa')
 	metabolism.set_phenomological_supply_constants(sim_data)
-	metabolism.set_mechanistic_supply_constants(sim_data, cell_specs,
-		basal_container, with_aa_container)
+	factor_indices = metabolism.set_mechanistic_supply_constants(sim_data, cell_specs,
+		basal_container, with_aa_container,
+		previous_factor_indices=previous_factor_indices)
 	metabolism.set_mechanistic_export_constants(sim_data, cell_specs, basal_container)
 	metabolism.set_mechanistic_uptake_constants(sim_data, cell_specs, with_aa_container)
 	sim_data.process.transcription.set_ppgpp_kinetics_parameters(
 		basal_container, sim_data.constants)
+	return factor_indices
 
 
 def set_synthetase_kcats_from_capacity(sim_data,
@@ -795,7 +805,9 @@ def fit_charging_attenuation_and_ppgpp(sim_data, cell_specs,
 	# Attenuation volume from counts, as in the simulation, before the first fit
 	transcription.calculate_attenuation(sim_data, cell_specs,
 		charged_fraction=None, volume_from_counts=True)
-	_fit_supply_and_ppgpp_kinetics(sim_data, cell_specs)
+	# Supply-fit grid indices carried between passes (so that an amino acid at
+	# a feasibility edge does not flip grid points every pass):
+	supply_factor_indices = _fit_supply_and_ppgpp_kinetics(sim_data, cell_specs)
 
 	# Per-synthetase rate constants from measured capacities (after the first
 	# supply fit: the headroom floor needs the supply enzyme lists)
@@ -866,13 +878,16 @@ def fit_charging_attenuation_and_ppgpp(sim_data, cell_specs,
 		try:
 			transcription.calculate_attenuation(sim_data, cell_specs,
 				charged_fraction=applied, volume_from_counts=True)
-			_fit_supply_and_ppgpp_kinetics(sim_data, cell_specs)
+			new_factor_indices = _fit_supply_and_ppgpp_kinetics(sim_data, cell_specs,
+				previous_factor_indices=supply_factor_indices)
 		except ValueError as error:
 			# Keep the last pass whose supply fit worked: restore its attenuation
-			# and supply constants, whose charging was solved above
+			# and supply constants, whose charging was solved above. Passing
+			# that pass's grid indices reproduces its choices.
 			transcription.calculate_attenuation(sim_data, cell_specs,
 				charged_fraction=charged_fraction, volume_from_counts=True)
-			_fit_supply_and_ppgpp_kinetics(sim_data, cell_specs)
+			_fit_supply_and_ppgpp_kinetics(sim_data, cell_specs,
+				previous_factor_indices=supply_factor_indices)
 			fallback = {'iteration': iteration, 'error': str(error)}
 			if verbose:
 				print(f'WARNING: charging/attenuation loop did NOT converge. Supply fit'
@@ -880,6 +895,7 @@ def fit_charging_attenuation_and_ppgpp(sim_data, cell_specs,
 					f' {iteration}\'s attenuation, supply constants and charging')
 			break
 		charged_fraction = applied
+		supply_factor_indices = new_factor_indices
 	else:
 		print(f'WARNING: charging/attenuation loop did NOT converge in'
 			f' {MAX_LOOP_ITERATIONS} passes (last max change in charged fraction'
