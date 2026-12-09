@@ -186,7 +186,10 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 			counts['possibly_subgen'], counts['not_subgen'],
 			counts['never_expressed']), fontsize=10)
 		plt.tight_layout(rect=[0, 0, 1, 0.96])
-		exportFigure(plt, plotOutDir, plotOutFileName + '_frequency', metadata)
+		# Keep text as editable text in SVG/PDF output.
+		with plt.rc_context({'svg.fonttype': 'none', 'pdf.fonttype': 42, 'ps.fonttype': 42}):
+			exportFigure(plt, plotOutDir, plotOutFileName + '_frequency',
+				metadata)
 		plt.close('all')
 
 

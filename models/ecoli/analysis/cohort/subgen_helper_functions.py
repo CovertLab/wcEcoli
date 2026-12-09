@@ -89,7 +89,10 @@ def sample_per_seed(n_seeds, total=None):
 	return max(1, int(total // n_seeds))
 
 
-# Hand-picked subgen genes that strains were made out of The genes are used by subgen_peak_counts.py and subgen_protein_distribution.py.
+# Hand-picked subgen genes that strains were made out of. The genes are used by
+# subgen_peak_counts.py, subgen_protein_distribution.py and
+# subgen_monomer_dynamics.py. murQ was removed, so the panel now holds 9 genes;
+# the 'curated10' key is kept so existing output filenames stay stable.
 
 PANEL_CURATED10 = [
 	'GLYCDEH-MONOMER[c]',        # gldA
@@ -99,7 +102,6 @@ PANEL_CURATED10 = [
 	'G6504-MONOMER[o]',          # gfcE
 	'EG11250-MONOMER[c]',        # chpS
 	'EG11222-MONOMER[c]',        # alkA
-	'G7263-MONOMER[c]',          # murQ
 	'EG11249-MONOMER[c]',        # mazF (constitutive control)
 	'EG10466-MONOMER[c]',        # hupA (constitutive control)
 	]
@@ -111,7 +113,6 @@ PANEL_CURATED10_NAMES = {
 	'G6504-MONOMER[o]': 'gfcE',
 	'EG11250-MONOMER[c]': 'chpS',
 	'EG11222-MONOMER[c]': 'alkA',
-	'G7263-MONOMER[c]': 'murQ',
 	'EG11249-MONOMER[c]': 'mazF',
 	'EG10466-MONOMER[c]': 'hupA',
 	}

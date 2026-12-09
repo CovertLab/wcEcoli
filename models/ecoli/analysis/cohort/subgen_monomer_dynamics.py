@@ -421,7 +421,9 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				ax, counts[:, i], time, start_generation_indices,
 				end_generation_indices, name, molecule_type, x_axis)
 			plt.tight_layout()
-			exportFigure(plt, fig_dir, slugs[i], metadata)
+			# Keep text as editable text in SVG/PDF output.
+			with plt.rc_context({'svg.fonttype': 'none', 'pdf.fonttype': 42, 'ps.fonttype': 42}):
+				exportFigure(plt, fig_dir, slugs[i], metadata)
 			plt.close(fig)
 
 	def _draw_gene_trace(self, ax, interest_counts, time,

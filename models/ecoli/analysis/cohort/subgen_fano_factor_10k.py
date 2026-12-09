@@ -15,6 +15,20 @@ and uses only strictly successful seeds
   <script_name>_monomers.tsv   the same five leading columns, then one column per
                         monomer holding MonomerCounts/monomerCounts.
 
+  <script_name>_cell_state.tsv  the same five leading columns, then per-timepoint
+                        cell_mass_fg, dry_mass_fg (Mass/cellMass, dryMass),
+                        cell_volume_fL (Mass/cellVolume), active/inactive/total
+                        ribosomes and active/inactive/total RNAP. Active counts
+                        come from UniqueMoleculeCounts; inactive ribosomes are
+                        min(30S, 50S) and inactive RNAP is full_RNAP from
+                        BulkMolecules.
+
+  <script_name>_gene_copy_number.tsv  the same five leading columns, then one
+                        column per gene (same order as _mrna.tsv) holding
+                        RnaSynthProb/gene_copy_number. Copy number varies over
+                        time: it doubles when a replication fork passes the
+                        gene and is split at division.
+
   <script_name>_run_metadata.json
 
 cell_birth_time is Main/time[0] of the containing cell (its true initial
@@ -34,7 +48,8 @@ from models.ecoli.analysis import cohortAnalysisPlot
 from models.ecoli.analysis.cohort import subgen_helper_functions as sc
 from models.ecoli.analysis.cohort.subgen_subsample_mrna_protein_10k import (
 	_sampled_rows, BATCH_SIZE)
-from wholecell.analysis.analysis_tools import read_stacked_columns
+from wholecell.analysis.analysis_tools import (
+	read_stacked_bulk_molecules, read_stacked_columns)
 from wholecell.io.tablereader import TableReader
 
 IGNORE_FIRST_N_GENS = sc.IGNORE_FIRST_N_GENS
@@ -46,16 +61,52 @@ META_COLS = [
 	'seed', 'generation', 'time_step', 'cell_birth_time', 'cell_division_time']
 
 
-def _write_table(path, id_cols, meta, counts):
-	"""Write the five metadata columns followed by integer count columns."""
+CELL_STATE_COLS = [
+	'cell_mass_fg', 'dry_mass_fg', 'cell_volume_fL',
+	'active_ribosomes', 'inactive_ribosomes', 'total_ribosomes',
+	'active_RNAP', 'inactive_RNAP', 'total_RNAP']
+# Columns of CELL_STATE_COLS written as floats; the rest are integer counts.
+CELL_STATE_FLOAT_COLS = 3
+
+
+def _write_table(path, id_cols, meta, counts, n_float_cols=0):
+	"""Write the five metadata columns followed by value columns.
+
+	The first `n_float_cols` value columns are written as floats; the rest are
+	rounded to integers.
+	"""
 	print('Writing %s' % path)
-	counts = np.rint(counts).astype(np.int64)
+	floats = counts[:, :n_float_cols]
+	ints = np.rint(counts[:, n_float_cols:]).astype(np.int64)
 	with open(path, 'w', newline='') as f:
 		writer = csv.writer(f, delimiter='\t', lineterminator='\n')
 		writer.writerow(META_COLS + list(id_cols))
 		for i in range(counts.shape[0]):
 			writer.writerow(
-				[row[i] for row in meta] + counts[i].tolist())
+				[row[i] for row in meta] + floats[i].tolist()
+				+ ints[i].tolist())
+
+
+def _sampled_bulk_rows(cell_paths, mol_ids, row_indices, offsets):
+	"""Bulk-molecule analogue of _sampled_rows.
+
+	Reads only `mol_ids` from BulkMolecules (via readColumn indices), one
+	BATCH_SIZE block at a time, at just the sampled rows. Returns
+	(len(row_indices), len(mol_ids)).
+	"""
+	out = np.empty((len(row_indices), len(mol_ids)))
+	for b in range(0, len(cell_paths), BATCH_SIZE):
+		batch = cell_paths[b:b + BATCH_SIZE]
+		row_start = offsets[b]
+		row_end = offsets[b + len(batch)]
+		mask = (row_indices >= row_start) & (row_indices < row_end)
+		if not mask.any():
+			continue
+		local_idx = row_indices[mask] - row_start
+		(block,) = read_stacked_bulk_molecules(
+			batch, (list(mol_ids),), remove_first=True)
+		out[mask] = block.reshape(-1, len(mol_ids))[local_idx]
+	return out
 
 
 class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
@@ -120,6 +171,28 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 		monomer_indexes = np.array([
 			monomer_id_to_index[m] for m in monomer_ids])
 
+		# Active ribosome / RNAP subcolumns of UniqueMoleculeCounts.
+		unique_reader = TableReader(
+			os.path.join(cell_paths[0], 'simOut', 'UniqueMoleculeCounts'))
+		unique_molecule_ids = unique_reader.readAttribute('uniqueMoleculeIds')
+		unique_reader.close()
+		unique_indices = np.array([
+			unique_molecule_ids.index('active_ribosome'),
+			unique_molecule_ids.index('active_RNAP')])
+
+		# Inactive machinery in BulkMolecules: 30S, 50S, free RNAP holoenzyme.
+		bulk_ids = [
+			sim_data.molecule_ids.s30_full_complex,
+			sim_data.molecule_ids.s50_full_complex,
+			sim_data.molecule_ids.full_RNAP]
+
+		# Gene copy number subcolumns, aligned to the mRNA gene order.
+		ok, copy_number_indices = sc.cistron_index_map(
+			cell_paths[0], 'RnaSynthProb', mRNA_cistron_ids)
+		if not ok:
+			raise RuntimeError(
+				'Could not align RnaSynthProb/gene_copy_number to mRNA cistrons.')
+
 		total_seed_ids = []
 		total_generation_ids = []
 		total_time_steps = []
@@ -127,6 +200,8 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 		total_division_times = []
 		mrna_blocks = []
 		monomer_blocks = []
+		cell_state_blocks = []
+		copy_number_blocks = []
 
 		# Seed the RNG once (not per seed) so each seed draws independently.
 		# Keep this exactly where subgen_subsample_mrna_protein_10k.py has it,
@@ -178,6 +253,32 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				random_time_indices, cell_row_offsets, n_genes,
 				monomer_indexes)
 
+			mass_cols = [
+				_sampled_rows(
+					cell_paths_per_seed, 'Mass', col, random_time_indices,
+					cell_row_offsets, 1)
+				for col in ('cellMass', 'dryMass', 'cellVolume')]
+			active = _sampled_rows(
+				cell_paths_per_seed, 'UniqueMoleculeCounts',
+				'uniqueMoleculeCounts', random_time_indices, cell_row_offsets,
+				2, unique_indices)
+			bulk = _sampled_bulk_rows(
+				cell_paths_per_seed, bulk_ids, random_time_indices,
+				cell_row_offsets)
+			active_ribosomes = active[:, 0]
+			active_rnap = active[:, 1]
+			inactive_ribosomes = bulk[:, :2].min(axis=1)
+			inactive_rnap = bulk[:, 2]
+			cell_state_blocks.append(np.column_stack(
+				mass_cols + [
+					active_ribosomes, inactive_ribosomes,
+					active_ribosomes + inactive_ribosomes,
+					active_rnap, inactive_rnap, active_rnap + inactive_rnap]))
+			copy_number_blocks.append(_sampled_rows(
+				cell_paths_per_seed, 'RnaSynthProb', 'gene_copy_number',
+				random_time_indices, cell_row_offsets, n_genes,
+				copy_number_indices))
+
 			n = len(random_time_indices)
 			total_seed_ids.extend([int(seed)] * n)
 			total_generation_ids.extend(generation_ids.tolist())
@@ -199,6 +300,13 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 		_write_table(
 			os.path.join(plotOutDir, plotOutFileName + '_monomers.tsv'),
 			monomer_ids, meta, np.vstack(monomer_blocks))
+		_write_table(
+			os.path.join(plotOutDir, plotOutFileName + '_cell_state.tsv'),
+			CELL_STATE_COLS, meta, np.vstack(cell_state_blocks),
+			n_float_cols=CELL_STATE_FLOAT_COLS)
+		_write_table(
+			os.path.join(plotOutDir, plotOutFileName + '_gene_copy_number.tsv'),
+			gene_ids, meta, np.vstack(copy_number_blocks))
 
 		n_rows = len(total_time_steps)
 		sim_metadata_path, sim_metadata = sc.load_sim_metadata(variantDir)
@@ -216,6 +324,17 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				'monomer_column': 'MonomerCounts/monomerCounts',
 				'cell_birth_time': 'Main/time[0]',
 				'cell_division_time': 'Main/time[-1]',
+				'cell_mass_column': 'Mass/cellMass (fg)',
+				'dry_mass_column': 'Mass/dryMass (fg)',
+				'cell_volume_column': 'Mass/cellVolume (fL)',
+				'active_ribosome_column':
+					'UniqueMoleculeCounts/uniqueMoleculeCounts[active_ribosome]',
+				'active_rnap_column':
+					'UniqueMoleculeCounts/uniqueMoleculeCounts[active_RNAP]',
+				'inactive_ribosome_bulk_ids': bulk_ids[:2],
+				'inactive_ribosome_rule': 'min(30S, 50S)',
+				'inactive_rnap_bulk_id': bulk_ids[2],
+				'gene_copy_number_column': 'RnaSynthProb/gene_copy_number',
 				},
 			sim_metadata_path=sim_metadata_path,
 			sim_metadata=sim_metadata,
