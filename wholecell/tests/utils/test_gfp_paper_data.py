@@ -165,10 +165,10 @@ class TestLineages(unittest.TestCase):
 		self.assertIsNone(D.representative_seed(self.lineages, 99))
 
 	def test_marking_threshold(self):
-		# More than FAILED_LINEAGE_FRACTION (5%) lost: one of 35 is not
-		# marked, two of 35 are, and any loss of 5 seeds is.
+		# At FAILED_LINEAGE_FRACTION = 0 any loss is marked; a design that
+		# lost nothing, and one that was never run, are not.
 		marked = D.lost_too_many([35, 35, 5, 5, 0], [34, 33, 4, 5, 0])
-		self.assertEqual(list(marked), [False, True, True, False, False])
+		self.assertEqual(list(marked), [True, True, True, False, False])
 		self.assertTrue(D.lost_too_many(35, 0))
 
 

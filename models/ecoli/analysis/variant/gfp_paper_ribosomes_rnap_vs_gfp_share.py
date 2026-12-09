@@ -58,7 +58,9 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 				ax.set_ylabel(label)
 				ax.yaxis.set_major_formatter(plt.FuncFormatter(
 					lambda v, _: fmt.format(v)))
-				inset = ax.inset_axes([0.08, 0.08, 0.36, 0.36])
+				# Upper right: counts fall with GFP share, so the top right
+				# is the corner with no points in it.
+				inset = ax.inset_axes([0.60, 0.60, 0.34, 0.34])
 				induced = designs[designs['promoter'] > 0]
 				style.design_heatmap(inset, designs, column, style.ramp_cmap(
 					(style.GROWTH_RAMP[0], color)), float(np.nanmin(

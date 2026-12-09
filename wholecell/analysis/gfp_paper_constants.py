@@ -30,12 +30,14 @@ ANALYSIS_LAST_GEN = 23                    # inclusive
 MIN_CELL_INDEX = ANALYSIS_FIRST_GEN
 MAX_CELL_INDEX = ANALYSIS_LAST_GEN + 1
 
-# A design is marked (hollow point, hatched cell) only when it lost more than
-# this fraction of its lineages. At 35 seeds that is 2 or more lost, so one
-# isolated crash is not drawn as instability; at 5 seeds any loss (20%) is
-# marked. Marking is display only: means and fits use every design's
-# surviving lineages either way. Every loss is still counted in the sidecars.
-FAILED_LINEAGE_FRACTION = 0.05
+# A design is marked (hollow point, hatched cell) when it lost any lineage.
+# Set to 0 on 2026-12-09: with 5 seeds per design in B1 a single loss is 20%
+# of the design, so a threshold that tolerates one loss hides most of the
+# high-burden corner. Marking is display only: means and fits use every
+# design's surviving lineages either way, and every loss is counted in the
+# sidecars. Raise this again if a later batch has enough seeds for one
+# isolated crash to be noise.
+FAILED_LINEAGE_FRACTION = 0.0
 
 # Main grid (batch B1). Expression factors are log10 multipliers; the variant
 # file raises 10 ** (factor - 1). The first entry must be 0, which is the
@@ -139,11 +141,12 @@ def panel_labels() -> List[str]:
 # --------------------------------------------------------------------------
 # How designs are named in figures
 #
-# Words for the four promoter strengths the storyboard used. The two grid
-# points added between 8 and 9 have no word yet and are shown as numbers
-# until one is chosen; that is a labelling decision for the paper, not code.
+# Words for every promoter strength in the B1 grid (decision D13, 2026-12-09):
+# the five grid points are named rather than numbered, so no axis mixes words
+# with numbers. 10 keeps a name for older batches that used it.
 PROMOTER_LABELS: Dict[float, str] = {
-	7: 'weak', 8: 'medium', 9: 'strong', 10: 'strongest'}
+	7: 'weakest', 8: 'weak', 8.33: 'medium', 8.66: 'strong',
+	9: 'strongest', 10: 'strongest+'}
 
 
 def promoter_label(expression_factor: float) -> str:

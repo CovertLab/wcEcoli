@@ -100,14 +100,30 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			'single', 1.15))
 		notes = []
 		for ax, (title, unit, column, scale) in zip(axes.flat, bars):
+			heights = {}
 			for k, variant in enumerate((control, design)):
 				mean, ci = _mean_ci(scale * alive[alive['variant']
 					== variant][column].values)
+				heights[variant] = (mean, ci)
 				ax.bar(k, mean, width=0.7, color=colors[variant], yerr=ci
 					if np.isfinite(ci) else None, error_kw=dict(
 					ecolor=style.INK, elinewidth=0.6, capsize=1.5), zorder=2)
 				notes.append('%s %s %.4g +/- %.3g' % (title, 'control' if
 					variant == control else 'GFP', mean, ci))
+			# Percent change, written above the pair. Skipped for the GFP
+			# quantities, where the control is zero and a percentage of it
+			# means nothing.
+			base = heights[control][0]
+			if np.isfinite(base) and base > 0:
+				change = PERCENT * (heights[design][0] / base - 1)
+				top = max(m + (c if np.isfinite(c) else 0)
+					for m, c in heights.values())
+				ax.annotate('%+.0f%%' % change, xy=(0.5, top),
+					xytext=(0, 2), textcoords='offset points', ha='center',
+					va='bottom', fontsize=style.FONT_SIZES['annotation'],
+					color=style.INK, annotation_clip=False)
+				notes.append('%s change %+.1f%%' % (title, change))
+				ax.set_ylim(top=top * 1.22)
 			ax.set_title('%s\n%s' % (title, unit), fontsize=style.FONT_SIZES[
 				'tick'])
 			ax.set_xticks([])

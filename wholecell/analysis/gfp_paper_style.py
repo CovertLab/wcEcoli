@@ -371,6 +371,7 @@ def hatched_legend_handle(label: Optional[str] = None):
 
 SHARE_FLOOR = 1e-8
 SHARE_BACKGROUND = '#CDD1CF'     # all other genes: neutral, not control grey
+HIGHLIGHT_SIZE = 12              # every highlighted gene, GFP included
 
 
 def gene_share_scatter(ax, x, y, is_ribosomal_protein, is_rnap, is_new_gene,
@@ -405,17 +406,21 @@ def gene_share_scatter(ax, x, y, is_ribosomal_protein, is_rnap, is_new_gene,
 	highlighted = np.zeros(x.shape, dtype=bool)
 	for _, _, mask in highlights:
 		highlighted |= np.asarray(mask, dtype=bool)
-	ax.plot([floor, 1], [floor, 1], color=INK_MUTED, linestyle=(0, (4, 3)),
-		linewidth=0.8, zorder=1)
 	groups = [('other genes', SHARE_BACKGROUND, 6,
 		~(highlighted | new), 2)]
-	groups += [(label, color, 12, np.asarray(mask, dtype=bool), 3)
+	groups += [(label, color, HIGHLIGHT_SIZE, np.asarray(mask, dtype=bool), 3)
 		for label, color, mask in highlights]
-	groups.append(('GFP', COLORS['gfp'], 30, new, 3))
+	# GFP is the same size as the other highlighted genes; its position, not
+	# its size, is the point.
+	groups.append(('GFP', COLORS['gfp'], HIGHLIGHT_SIZE, new, 3))
 	for label, color, size, mask, z in groups:
 		mask = mask & keep
 		ax.scatter(x[mask], y[mask], s=size, c=color, linewidths=0.3,
 			edgecolors='white', label=label, zorder=z, clip_on=False)
+	# y = x goes on top, dashed and part-transparent, so it is visible where
+	# the cloud is dense without hiding which side of it the genes fall on.
+	ax.plot([floor, 1], [floor, 1], color=INK_MUTED, linestyle=(0, (4, 3)),
+		linewidth=0.9, alpha=0.55, zorder=6)
 	exponents = range(int(np.log10(floor)), 1, 2)
 	ticks = [10.0 ** e for e in exponents]
 	labels = ['1' if e == 0 else '$10^{%d}$' % e for e in exponents]
@@ -544,8 +549,9 @@ def apply() -> None:
 # labelled LINEAGE_FAILED_LABEL.
 # The heatmap form of the hollow marker, sparse enough to read numbers through.
 FAILED_HATCH = '//'
-FAILED_LABEL = 'over %g%% of lineages failed' % (
-	100 * C.FAILED_LINEAGE_FRACTION)
+FAILED_LABEL = ('at least one lineage failed'
+	if C.FAILED_LINEAGE_FRACTION <= 0
+	else 'over %g%% of lineages failed' % (100 * C.FAILED_LINEAGE_FRACTION))
 LINEAGE_FAILED_LABEL = 'cycles from lineages that failed'
 
 
