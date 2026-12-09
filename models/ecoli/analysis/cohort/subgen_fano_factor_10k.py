@@ -29,6 +29,22 @@ and uses only strictly successful seeds
                         time: it doubles when a replication fork passes the
                         gene and is split at division.
 
+  <script_name>_gene_translation.tsv  static, one row per gene (same order as
+                        _mrna.tsv): gene_id, monomer_id, te_raw, te_was_imputed,
+                        te_fit, te_adjusted, te_normalized. Translation
+                        efficiency (TE) is the model's stand-in for RBS
+                        strength (there is no separate RBS parameter); ribosome
+                        initiation probability is proportional to
+                        mRNA count x TE. TE is set by ParCa and does not change
+                        over time, generations or seeds. te_raw is Li et al.
+                        2014 (flat/translation_efficiency.tsv), empty when NA;
+                        imputed genes get the mean of the known values. te_fit
+                        is sim_data.process.translation.
+                        translation_efficiencies_by_monomer after the ParCa
+                        adjustments (te_adjusted marks genes ParCa changed);
+                        te_normalized = te_fit / sum over ALL monomers, the
+                        weight the sim actually uses.
+
   <script_name>_run_metadata.json
 
 cell_birth_time is Main/time[0] of the containing cell (its true initial
@@ -48,6 +64,8 @@ from models.ecoli.analysis import cohortAnalysisPlot
 from models.ecoli.analysis.cohort import subgen_helper_functions as sc
 from models.ecoli.analysis.cohort.subgen_subsample_mrna_protein_10k import (
 	_sampled_rows, BATCH_SIZE)
+from reconstruction.ecoli.knowledge_base_raw import FLAT_DIR
+from reconstruction.spreadsheets import read_tsv
 from wholecell.analysis.analysis_tools import (
 	read_stacked_bulk_molecules, read_stacked_columns)
 from wholecell.io.tablereader import TableReader
@@ -85,6 +103,56 @@ def _write_table(path, id_cols, meta, counts, n_float_cols=0):
 			writer.writerow(
 				[row[i] for row in meta] + floats[i].tolist()
 				+ ints[i].tolist())
+
+
+TE_RAW_FILE = os.path.join(FLAT_DIR, 'translation_efficiency.tsv')
+GENE_TRANSLATION_COLS = [
+	'gene_id', 'monomer_id', 'te_raw', 'te_was_imputed', 'te_fit',
+	'te_adjusted', 'te_normalized']
+
+
+def _write_gene_translation(path, sim_data, gene_ids, monomer_ids):
+	"""Write the static per-gene translation efficiency table.
+
+	te_raw mirrors Translation._build_translation_efficiency: Li et al. values
+	that are floats count as known; the rest are imputed with the mean of the
+	known values over all monomers. te_adjusted flags genes whose fitted TE
+	differs from that pre-ParCa value (translation_efficiencies_adjustments or
+	balanced_translation_efficiencies in fit_sim_data_1.py).
+	"""
+	print('Writing %s' % path)
+	translation = sim_data.process.translation
+	all_te_fit = np.asarray(
+		translation.translation_efficiencies_by_monomer, dtype=float)
+	all_monomer_ids = translation.monomer_data['id']
+	monomer_id_to_index = {m: i for i, m in enumerate(all_monomer_ids)}
+
+	gene_id_to_raw_te = {
+		row['geneId']: row['translationEfficiency']
+		for row in read_tsv(TE_RAW_FILE)
+		if isinstance(row['translationEfficiency'], float)}
+
+	# Imputation mean over all monomers, as in the reconstruction.
+	cistron_id_to_gene_id = {
+		c['id']: c['gene_id']
+		for c in sim_data.process.transcription.cistron_data}
+	all_raw = np.array([
+		gene_id_to_raw_te.get(cistron_id_to_gene_id[c], np.nan)
+		for c in translation.monomer_data['cistron_id']])
+	impute_value = np.nanmean(all_raw)
+	te_total = all_te_fit.sum()
+
+	with open(path, 'w', newline='') as f:
+		writer = csv.writer(f, delimiter='\t', lineterminator='\n')
+		writer.writerow(GENE_TRANSLATION_COLS)
+		for gene_id, monomer_id in zip(gene_ids, monomer_ids):
+			te_fit = all_te_fit[monomer_id_to_index[monomer_id]]
+			te_raw = gene_id_to_raw_te.get(gene_id)
+			imputed = te_raw is None
+			pre_fit = impute_value if imputed else te_raw
+			writer.writerow([
+				gene_id, monomer_id, '' if imputed else te_raw, imputed,
+				te_fit, not np.isclose(te_fit, pre_fit), te_fit / te_total])
 
 
 def _sampled_bulk_rows(cell_paths, mol_ids, row_indices, offsets):
@@ -151,6 +219,12 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 		gene_ids = [cistron_id_to_gene_id[c] for c in mRNA_cistron_ids]
 		monomer_ids = [cistron_id_to_protein_id[c] for c in mRNA_cistron_ids]
 		n_genes = len(gene_ids)
+
+		# Static per-gene translation efficiency (no RNG use, so sampling is
+		# unaffected).
+		_write_gene_translation(
+			os.path.join(plotOutDir, plotOutFileName + '_gene_translation.tsv'),
+			sim_data, gene_ids, monomer_ids)
 
 		# Subcolumn indices into the RNACounts and MonomerCounts tables.
 		RNA_reader = TableReader(
@@ -335,6 +409,10 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				'inactive_ribosome_rule': 'min(30S, 50S)',
 				'inactive_rnap_bulk_id': bulk_ids[2],
 				'gene_copy_number_column': 'RnaSynthProb/gene_copy_number',
+				'translation_efficiency_source': 'sim_data.process.translation'
+					'.translation_efficiencies_by_monomer',
+				'translation_efficiency_raw_file':
+					'reconstruction/ecoli/flat/translation_efficiency.tsv',
 				},
 			sim_metadata_path=sim_metadata_path,
 			sim_metadata=sim_metadata,

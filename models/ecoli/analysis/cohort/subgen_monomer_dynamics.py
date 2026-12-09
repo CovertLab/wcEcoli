@@ -22,6 +22,14 @@ Gene sets, all plotted in one run, with the set name in every output filename:
   subgen_top  the subgenerational genes with the highest
               Definition-5 mean, from the extraction cache, over the first
               N_SEEDS_TO_PLOT strict-successful seeds.
+  araB_single araB alone, over seeds whose plotted window holds exactly
+              SINGLE_TRANSCRIPT_TARGET completed araB transcripts in total
+              (see _single_transcript_seeds), so the trace shows one
+              isolated burst. "Completed" is the Def-5 count
+              (countRnaCistronSynthesized); an mRNA made before the burn-in
+              cutoff, or still elongating at either end of the window, can
+              still appear in the trace, so the plotted mRNA trace is checked
+              for a single nonzero run and a warning is printed if not.
 
 Every gene gets its own single-panel figure. 
 
@@ -71,6 +79,10 @@ PANEL = 'anaerobic'
 PANEL_CURATED = 'curated10'
 SEEDS_CURATED10 = None
 N_SEEDS_CURATED10 = 3
+SINGLE_SET_NAME = 'araB_single'
+SINGLE_TRANSCRIPT_GENES = ('RIBULOKIN-MONOMER[c]',)  # araB
+SINGLE_TRANSCRIPT_TARGET = 1  # completed transcripts over the plotted window
+N_SEEDS_SINGLE = 3
 FIG_SIZE_PER_GENE = (16, 6)  # inches, one gene per figure
 MAX_GEN_XTICKS = 12  # cap on generation-axis tick labels
 X_AXES = ('generation', 'time')
@@ -121,6 +133,10 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 		subgen_set = self._subgen_gene_set(plotOutDir, successful)
 		if subgen_set is not None:
 			gene_sets.append(subgen_set)
+		single_set, single_totals = self._single_transcript_gene_set(
+			sim_data, plotOutDir, successful)
+		if single_set is not None:
+			gene_sets.append(single_set)
 
 		# All outputs go under one folder; the extraction cache this script
 		# READS stays in plotOutDir.
@@ -158,11 +174,15 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				'one_fig_per_gene': True,
 				'fig_size_per_gene': list(FIG_SIZE_PER_GENE),
 				'max_gen_xticks': MAX_GEN_XTICKS,
+				'single_transcript_genes': list(SINGLE_TRANSCRIPT_GENES),
+				'single_transcript_target': SINGLE_TRANSCRIPT_TARGET,
+				'n_seeds_single': N_SEEDS_SINGLE,
 				},
 			sim_metadata_path=sim_metadata_path,
 			sim_metadata=sim_metadata,
 			extra={'gene_sets': plotted,
-				'n_successful_seeds': len(successful)},
+				'n_successful_seeds': len(successful),
+				'single_transcript_totals_per_seed': single_totals},
 			)
 
 	# gene sets
@@ -308,6 +328,84 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 			[monomer_ids[i] for i in chosen],
 			seeds)
 
+	def _single_transcript_gene_set(self, sim_data, plotOutDir, successful):
+		"""araB over seeds with exactly SINGLE_TRANSCRIPT_TARGET transcripts.
+
+		Returns (gene_set or None, {seed: total transcripts}).
+		"""
+		_, name_dict = sc.curated_panel(PANEL_CURATED)
+		monomer_ids = list(SINGLE_TRANSCRIPT_GENES)
+		names = [name_dict.get(m, m) for m in monomer_ids]
+		seeds, totals = self._single_transcript_seeds(
+			plotOutDir, monomer_ids[0], successful, N_SEEDS_SINGLE)
+		if not seeds:
+			return None, totals
+		cistron_ids = self._cistrons_for(sim_data, monomer_ids)
+		return (SINGLE_SET_NAME, names, cistron_ids, monomer_ids, seeds), totals
+
+	def _single_transcript_seeds(self, plotOutDir, monomer_id, successful, n):
+		"""Seeds whose plotted window holds exactly SINGLE_TRANSCRIPT_TARGET
+		completed transcripts of this gene, summed over every generation
+		>= IGNORE_FIRST_N_GENS.
+
+		Reads the per-cell completed-transcript matrix (the Def-5 source) from
+		the extraction cache. If no seed hits the target exactly, falls back to
+		the seeds with the smallest nonzero total and says so. Returns
+		(chosen seeds, {seed: total}); ([], {}) if the cache is missing.
+		"""
+		try:
+			seeds_arr, generations, is_succ, gene_ids, matrix = \
+				sc.load_raw_synth(plotOutDir)
+			raw_gene_ids, _, raw_monomer_ids = sc.load_raw_genes(plotOutDir)
+		except FileNotFoundError:
+			print('[%s] No extraction in %s, so this set is skipped. Run '
+				'subgen_extract.py to include it.' % (SINGLE_SET_NAME, plotOutDir))
+			return [], {}
+
+		gene_id = dict(zip(raw_monomer_ids, raw_gene_ids)).get(monomer_id)
+		gene_index = {g: i for i, g in enumerate(gene_ids)}
+		if gene_id is None or gene_id not in gene_index:
+			print('[%s] %s is absent from the extraction. Skipping.'
+				% (SINGLE_SET_NAME, monomer_id))
+			return [], {}
+		col = gene_index[gene_id]
+
+		eligible = {int(s) for s in successful}
+		keep = (is_succ & (generations >= IGNORE_FIRST_N_GENS)
+			& np.isin(seeds_arr, list(eligible)))
+		totals = {}
+		for seed in sorted({int(s) for s in seeds_arr[keep]}):
+			rows = keep & (seeds_arr == seed)
+			totals[seed] = int(round(matrix[rows, col].sum()))
+		if not totals:
+			print('[%s] No strict-successful seeds in the extraction. Skipping.'
+				% SINGLE_SET_NAME)
+			return [], totals
+
+		exact = [s for s, t in totals.items() if t == SINGLE_TRANSCRIPT_TARGET]
+		if exact:
+			chosen = exact[:n]
+			print('[%s] %d of %d seeds have exactly %d completed %s transcript(s) '
+				'over generations >= %d: %s. Plotting %s.'
+				% (SINGLE_SET_NAME, len(exact), len(totals),
+					SINGLE_TRANSCRIPT_TARGET, monomer_id, IGNORE_FIRST_N_GENS,
+					', '.join(str(s) for s in exact),
+					', '.join(str(s) for s in chosen)))
+			return chosen, totals
+
+		nonzero = sorted(
+			(t, s) for s, t in totals.items() if t > 0)
+		if not nonzero:
+			print('[%s] %s has no completed transcripts in any seed. Skipping.'
+				% (SINGLE_SET_NAME, monomer_id))
+			return [], totals
+		chosen = [s for _, s in nonzero[:n]]
+		print('[%s] No seed has exactly %d completed %s transcript(s); falling '
+			'back to the smallest nonzero totals: %s.'
+			% (SINGLE_SET_NAME, SINGLE_TRANSCRIPT_TARGET, monomer_id,
+				'; '.join('seed %d: %d' % (s, t) for t, s in nonzero[:n])))
+		return chosen, totals
+
 	# plotting
 
 	def _plot_gene_set(self, out_root, metadata, set_name,
@@ -346,6 +444,9 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				end_generation_indices) = self._extract_doubling_times(
 				cell_paths_per_seed)
 
+			if set_name == SINGLE_SET_NAME:
+				self._check_single_run(seed, names, cistron_counts)
+
 			for counts, molecule_type in (
 					(monomer_counts, 'monomer'), (cistron_counts, 'mRNA')):
 				for x_axis in X_AXES:
@@ -358,6 +459,22 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				self._write_trace_tsv(
 					seed_dir, names, monomer_counts, cistron_counts, time, cell_paths_per_seed,
 					start_generation_indices, end_generation_indices)
+
+	def _check_single_run(self, seed, names, cistron_counts):
+		"""Warn if a gene's mRNA trace is not exactly one contiguous nonzero
+		stretch, since the completed-transcript count can miss an mRNA made
+		before the window or still elongating at its edges."""
+		for i, name in enumerate(names):
+			nonzero = (cistron_counts[:, i] > 0).astype(np.int8)
+			n_runs = int((np.diff(np.concatenate(([0], nonzero))) == 1).sum())
+			peak = int(cistron_counts[:, i].max()) if len(nonzero) else 0
+			if n_runs != 1 or peak != 1:
+				print('  WARNING [%s] seed %d: %s mRNA trace has %d nonzero '
+					'run(s), peak count %d (expected 1 run, peak 1).'
+					% (SINGLE_SET_NAME, seed, name, n_runs, peak))
+			else:
+				print('  [%s] seed %d: %s mRNA trace is a single run with '
+					'peak count 1.' % (SINGLE_SET_NAME, seed, name))
 
 	def _index_maps(self, cell_path, cistron_ids, monomer_ids):
 		"""Column indices for these genes in RNACounts and MonomerCounts."""
