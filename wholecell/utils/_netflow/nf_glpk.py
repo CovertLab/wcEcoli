@@ -451,9 +451,60 @@ class NetworkFlowGLPK(NetworkFlowProblemBase):
 			self._flow_index_arrays[material] = flowIdxs
 			self._coeff_arrays[material] = coeff
 
+	def _solution_violations(self, tol=1e-6):
+		"""
+		Check the current GLPK solution against the problem it should solve:
+		every column within its bounds, and every equality row (all rows here are
+		fixed at 0) satisfied when recomputed as A.x from GLPK's own constraint
+		matrix and the returned column values.
+
+		Row activities are recomputed rather than read with get_row_primals:
+		after a failed fallback, GLPK can return column values that break mass
+		balances while still reporting every row activity as satisfied.
+
+		Tolerances: columns tol x (1 + |bound|); rows tol x (1 + sum of the
+		row's |a_ij x_j|).
+
+		Returns:
+			int: number of violated columns plus violated rows (0 = valid)
+		"""
+		n = len(self._flows)
+		x = np.asarray(glp.get_col_primals(self._lp), dtype=float)[:n]
+		lb = np.empty(n)
+		ub = np.empty(n)
+		for flow, i in self._flows.items():
+			lb[i] = self._lb[flow]
+			ub[i] = self._ub[flow]
+		with np.errstate(invalid='ignore'):
+			low = x < lb - tol * (1 + np.abs(lb))
+			high = x > ub + tol * (1 + np.abs(ub))
+		bad_cols = int(np.sum(low & np.isfinite(lb)) + np.sum(high & np.isfinite(ub)))
+
+		bad_rows = 0
+		n_rows = glp.glp_get_num_rows(self._lp)
+		if n_rows:
+			n_cols = glp.glp_get_num_cols(self._lp)
+			ind = glp.intArray(n_cols + 1)
+			val = glp.doubleArray(n_cols + 1)
+			for row in range(1, n_rows + 1):
+				length = glp.glp_get_mat_row(self._lp, row, ind, val)
+				activity = 0.
+				magnitude = 0.
+				for k in range(1, length + 1):
+					term = val[k] * x[ind[k] - 1]
+					activity += term
+					magnitude += abs(term)
+				if abs(activity) > tol * (1 + magnitude):
+					bad_rows += 1
+		return bad_cols + bad_rows
+
 	def _solve(self):
 		if self._solved:
 			return
+		# also check the solution on a retry after a failed solve (modular_fba
+		# repeats _solve() on errors, usually without another fallback)
+		fallback_used = getattr(self, '_retry_after_failure', False)
+		self._retry_after_failure = True  # cleared once a solve succeeds
 
 		if self._maximize:
 			glp.glp_set_obj_dir(self._lp, glp.GLP_MAX)
@@ -471,6 +522,7 @@ class NetworkFlowGLPK(NetworkFlowProblemBase):
 		basis_failure = result in (glp.GLP_ESING, glp.GLP_ECOND, glp.GLP_EFAIL)
 		if (result == glp.GLP_EITLIM or basis_failure
 				or (result == 0 and self.status_code != glp.GLP_OPT)):
+			fallback_used = True
 			print('Warning: could not find solution with primal method ({}), switching to dual'.format(
 				SIMPLEX_RETURN_CODE_TO_STRING.get(result) if result else self.status_string))
 			## A singular or ill-conditioned basis cannot be factorized, so
@@ -489,6 +541,23 @@ class NetworkFlowGLPK(NetworkFlowProblemBase):
 				result = glp.glp_simplex(self._lp, self._smcp)
 				self._smcp.presolve = glp.GLP_OFF
 
+		## After any fallback, check that the "optimal" solution really solves
+		## the problem; if not, retry once from a cold (standard) basis with
+		## presolve, and fail loudly rather than continue with a bad solution:
+		if (fallback_used and result == 0 and self.status_code == glp.GLP_OPT
+				and self._solution_violations()):
+			print('Warning: GLPK returned an "optimal" solution that violates the problem'
+				' after a fallback; retrying from a cold basis with presolve')
+			glp.glp_std_basis(self._lp)
+			self._smcp.presolve = glp.GLP_ON
+			result = glp.glp_simplex(self._lp, self._smcp)
+			self._smcp.presolve = glp.GLP_OFF
+			if result == 0 and self.status_code == glp.GLP_OPT:
+				n_bad = self._solution_violations()
+				if n_bad:
+					raise RuntimeError('GLPK solution violates {} constraints or bounds'
+						' after a cold restart'.format(n_bad))
+
 		if result != 0:
 			raise RuntimeError(SIMPLEX_RETURN_CODE_TO_STRING.get(
 				result, "GLP_?: UNKNOWN SOLVER RETURN VALUE"))
@@ -496,6 +565,7 @@ class NetworkFlowGLPK(NetworkFlowProblemBase):
 			raise RuntimeError(self.status_string)
 
 		self._solved = True
+		self._retry_after_failure = False
 
 		# Read results for better performance when accessing individual values
 		self._col_primals = glp.get_col_primals(self._lp)

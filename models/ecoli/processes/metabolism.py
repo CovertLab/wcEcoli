@@ -8,11 +8,14 @@ TODO:
 - handle oneSidedReaction constraints
 """
 
+import os
+
 import numpy as np
 from scipy.sparse import csr_matrix
 from typing import List, Optional, Set, Tuple
 
 from reconstruction.ecoli.simulation_data import SimulationDataEcoli
+from reconstruction.ecoli.dataclasses.process.metabolism import REVERSE_TAG
 import wholecell.processes.process
 from wholecell.utils import units
 from wholecell.utils.random import stochasticRound
@@ -30,6 +33,74 @@ GDCW_BASIS = units.mmol / units.g / units.h
 OXYGEN_ID = 'OXYGEN-MOLECULE[p]'
 
 USE_KINETICS = True
+# Set an enzyme-capacity ceiling. When set to a turnover number in 1/s, every catalyzed
+# reaction direction gets the upper bound:
+#     ceiling x (summed counts of its catalysts) x time step,
+# converted to concentration, in place of the unbounded (np.inf) default. None
+# keeps the presence/absence bounds only. The intended value is a physical limit
+# based on Bar-Even et al. 2011, which reports kcat <= 1e6-1e7/s as the
+# theoretical maximum for any enzyme. Isozymes' counts are summed per reaction,
+# so an enzyme that catalyzes several reactions gets its full capacity on each
+# (no shared-capacity constraint), and there is no diffusion (kcat/KM) bound.
+# TODO (mia): share one capacity across all of an enzyme's reactions, here, in the
+# group penalty below, and in the planned per-enzyme feasibility constraint.
+CAPACITY_CEILING_KCAT = None  # suggested: 1e6
+# Reactions that only move one species between compartments (A[x] <-> A[y], nothing
+# else in the stoichiometry) are facilitated diffusion through channels or pores
+# (e.g. AqpZ, GlpF, porins, FocA). Since the kcat limit above is for catalysis,
+# these can be exempt from the ceiling and from the group penalty below
+# when this is True:
+CAPACITY_EXEMPT_DIFFUSION = True
+# With finite bounds, the LP can stop at objective-neutral cycles at the bounds (e.g.
+# a reaction running forward and reverse at its cap, as after a GLPK primal-to-dual
+# fallback). When the ceiling is on and this is True, the fluxes written to the
+# FBAResults listener have forward/reverse pairs netted (both reduced by the smaller of
+# the two). Net flux and every metabolite change are unchanged, only gross readouts
+# change.
+NET_REVERSE_PAIRS_IN_LISTENER = True
+# Optional tie-breaker: a cost per mM of flux on every reaction direction, so
+# objective-neutral cycles become strictly worse. When set to None, this is off.
+# In replays of a capped basal cell with kinetics on, 1e-7 removed such cycles
+# without moving the kinetic fits, smaller values only reduced them, and 1e-6
+# or more pulled kinetic reactions off their targets. 1e-7 is at GLPK's default
+# optimality tolerance (tol_dj is not set and the LP is not rescaled).
+FLUX_PENALTY_PER_MM = None  # suggested: 1e-7
+# Capacity bounds below this (mM per step) are set to 0. Kept as an option for
+# testing whether very small bounds make the LP badly scaled. Setting to None
+# keeps all bounds:
+CAPACITY_MIN_BOUND_MM = None
+# Adds a group-based soft capacity penalty. When GROUP_PENALTY_MULTIPLE is set,
+# each catalyzed reaction direction (pure diffusion exempt, as described above)
+# gets a free allowance of:
+# GROUP_PENALTY_MULTIPLE x its group's median kcat x summed catalyst counts x time step.
+# Flux above it costs GROUP_PENALTY_WEIGHT_PER_MM per mM.
+# Values are set as follows:
+# - medians: Bar-Even et al. 2011, the four metabolic groups, and reactions with
+#   no group use the overall median
+# - 10x: in a reproduction from that paper's Supporting Information dataset, roughly
+#   13-21% of enzyme-substrate pairs per group exceed 10x their group median (not a
+#   figure from the paper itself), so most enzymes run free
+# - 1e-6 per mM: above the 1e-7 flux penalty (so a shortcut through a scarce enzyme stops
+#   being cheaper than a longer route through abundant ones) and resolvable by GLPK,
+#   but orders of magnitude below homeostatic costs (~1e-2 per mM and up)
+# Groups per base reaction ID are in
+# reconstruction/ecoli/scripts/enzyme_capacity/enzyme_capacity_groups.tsv,
+# assigned from EcoCyc pathway classes (see the file header). If set to None,
+# this is not used.
+# TODO (mia): HIGH PRIORITY, fix before the next test with this penalty on. ATP synthase
+# (ATPSYN-RXN) is grouped as Central-CE (79/s), but the paper leaves it unassigned, so
+# it should use the overall median (13.7/s). Its allowance is about 6x too high.
+# Some overall reactions also have no group although their steps do. For example,
+# aconitase (RXN-14047, TCA cycle) uses 13.7/s instead of 79/s, so its allowance is
+# almost 6x too low. See group_rules.py in the enzyme_capacity folder for other cases.
+GROUP_PENALTY_MULTIPLE = None  # suggested value: 10
+GROUP_PENALTY_WEIGHT_PER_MM = 1e-6
+# CE = carbohydrate and energy, AFN = amino acids, fatty acids and nucleotides
+GROUP_MEDIAN_KCAT = {'Central-CE': 79., 'Central-AFN': 18., 'Intermediate': 5.2, 'Secondary': 2.5}
+UNGROUPED_MEDIAN_KCAT = 13.7
+ENZYME_CAPACITY_GROUPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+	'..', '..', '..', 'reconstruction', 'ecoli', 'scripts', 'enzyme_capacity',
+	'enzyme_capacity_groups.tsv')
 # TODO (mia): remove this once glutamate undersupply situation is solved.
 # Below is a (temporary) numerical safeguard that provides an upper limit on
 # GLT's homeostatic target, as a multiple of each condition's reference
@@ -93,6 +164,93 @@ GAM_ON_DRY_MASS = True
 
 class InvalidFBASolutionError(Exception):
 	pass
+
+
+def load_enzyme_capacity_groups(path=ENZYME_CAPACITY_GROUPS_FILE):
+	"""
+	Read the Bar-Even et al. 2011 group of each base reaction ID.
+
+	Returns:
+		dict[str, str]: base reaction ID -> group name ('' = no group)
+	"""
+	groups = {}
+	with open(path) as f:
+		lines = [l for l in f if not l.startswith('#')]
+	for line in lines[1:]:
+		rxn, group = [x.strip().strip('"') for x in line.rstrip('\n').split('\t')]
+		groups[rxn] = group
+	return groups
+
+
+def is_pure_diffusion(stoich):
+	"""
+	True if a reaction only moves one species between compartments: exactly two
+	entries, the same molecule (ignoring the compartment tag) with opposite
+	coefficients, e.g. {'WATER[p]': -1, 'WATER[c]': 1}.
+	"""
+	if len(stoich) != 2:
+		return False
+	(m1, c1), (m2, c2) = stoich.items()
+	base = lambda m: m.rsplit('[', 1)[0]
+	return base(m1) == base(m2) and m1 != m2 and c1 == -c2
+
+
+def reverse_pair_indices(reaction_ids):
+	"""
+	Index pairs (forward, reverse) for reactions present in both directions.
+	"""
+	idx = {r: i for i, r in enumerate(reaction_ids)}
+	pairs = [(idx[r[:-len(REVERSE_TAG)]], i) for i, r in enumerate(reaction_ids)
+		if r.endswith(REVERSE_TAG) and r[:-len(REVERSE_TAG)] in idx]
+	if not pairs:
+		return np.zeros(0, int), np.zeros(0, int)
+	f, r = zip(*pairs)
+	return np.array(f), np.array(r)
+
+
+def net_reverse_pairs(fluxes, forward_idx, reverse_idx):
+	"""
+	Subtract the smaller of each forward/reverse pair from both, so a reaction
+	never shows flux in both directions. Net flux per reaction is unchanged.
+	"""
+	out = np.array(fluxes, dtype=float, copy=True)
+	common = np.minimum(out[forward_idx], out[reverse_idx])
+	out[forward_idx] -= common
+	out[reverse_idx] -= common
+	return out
+
+
+def capacity_upper_bounds(catalyst_totals, counts_to_molar, time_step, kcat_ceiling,
+		exempt=None, min_bound=None):
+	"""
+	Upper flux bounds (CONC_UNITS per step) for catalyzed reactions.
+
+	Args:
+		catalyst_totals (np.ndarray[float]): summed catalyst counts per reaction
+		counts_to_molar (Unum): conversion from counts to concentration
+		time_step (Unum or None): step length (time units)
+		kcat_ceiling (float or None): turnover ceiling in 1/s; None means no
+			capacity bound (np.inf everywhere, the original behavior)
+		exempt (np.ndarray[bool] or None): reactions to leave unbounded
+			(np.inf) even when the ceiling is set
+		min_bound (float or None): bounds below this (CONC_UNITS per step) are
+			set to 0
+
+	Returns:
+		np.ndarray[float]: bound per reaction, np.inf where uncapped
+	"""
+	if kcat_ceiling is None:
+		return np.inf * np.ones(len(catalyst_totals))
+	if time_step is None:
+		raise ValueError('time_step is required when a capacity ceiling is set')
+	per_molecule = counts_to_molar.asNumber(CONC_UNITS)
+	bounds = (kcat_ceiling * time_step.asNumber(units.s) * per_molecule
+		* np.asarray(catalyst_totals, dtype=float))
+	if min_bound is not None:
+		bounds[bounds < min_bound] = 0.
+	if exempt is not None:
+		bounds[exempt] = np.inf
+	return bounds
 
 
 def check_metabolite_overdraw(counts_init, counts_after, names, time):
@@ -301,7 +459,7 @@ class Metabolism(wholecell.processes.process.Process):
 			* counts_to_molar).asNumber(CONC_UNITS) if GAM_ON_DRY_MASS else 0.
 		self.model.set_reaction_bounds(catalyst_counts, counts_to_molar,
 			coefficient, translation_gtp, oxygen_available=OXYGEN_ID in unconstrained,
-			gam_atp=gam_atp)
+			gam_atp=gam_atp, time_step=time_step)
 
 		## Constrain reactions based on targets
 		targets, upper_targets, lower_targets = self.model.set_reaction_targets(kinetic_enzyme_counts,
@@ -343,7 +501,11 @@ class Metabolism(wholecell.processes.process.Process):
 		self.writeToListener('FBAResults', 'constrained_molecules', constrained)
 		self.writeToListener('FBAResults', 'uptake_constraints', uptake_constraints)
 		self.writeToListener("FBAResults", "deltaMetabolites", metabolite_counts_final - metabolite_counts_init)
-		self.writeToListener("FBAResults", "reactionFluxes", fba.getReactionFluxes() / time_step_unitless)
+		reaction_fluxes = fba.getReactionFluxes()
+		if CAPACITY_CEILING_KCAT is not None and NET_REVERSE_PAIRS_IN_LISTENER:
+			reaction_fluxes = net_reverse_pairs(reaction_fluxes,
+				self.model.reverse_forward_idx, self.model.reverse_reverse_idx)
+		self.writeToListener("FBAResults", "reactionFluxes", reaction_fluxes / time_step_unitless)
 		self.writeToListener("FBAResults", "externalExchangeFluxes", converted_exchange_fluxes)
 		self.writeToListener("FBAResults", "objectiveValue", fba.getObjectiveValue())
 		self.writeToListener("FBAResults", "shadowPrices", fba.getShadowPrices(self.model.metaboliteNamesFromNutrients))
@@ -409,6 +571,21 @@ class Metabolism(wholecell.processes.process.Process):
 		  issue here.
 		- A wound-up target also makes its metabolite cheap to drain for kinetic
 		  targets (see the TODO at the kinetic objective weight).
+		- Windup can turn the loss of a low-copy enzyme at division into a
+		  lineage-ending stall. Example: MetB (O-SUCCHOMOSERLYASE-CPLX, the only
+		  route to cystathionine and so to Met) is low-copy in acetate. Its low
+		  translation efficiency (0.26 in the kb, about 4x below metL from the
+		  same mRNA) sets a low baseline (ParCa expects about 20 per cell at
+		  birth in acetate), and acetate sims run at about 0.45x of that (more
+		  MetJ binding and lower ppGpp than the ParCa assumed). So, some acetate
+		  daughters are born with 0 copies. Met then runs out within minutes,
+		  but the supply estimate still reports synthesis while charging is
+		  near 0, so Met's target climbs without limit (0.13 mM to 34 mM in
+		  52 min and 92 mM by 145 min in one cell) and SAM's target follows it.
+		  The FBA sends what Met it can make to SAM, and very little MetB is
+		  translated. Same pattern as the earlier pyrE/UTP deadlock.
+		  AA_TARGET_MAX_FOLD caps GLT only, but maybe it could be a temporary
+		  solution for this issue too.
 		"""
 
 		count_diff = self._sim.processes['PolypeptideElongation'].aa_count_diff
@@ -603,7 +780,40 @@ class FluxBalanceAnalysisModel(object):
 			"maintenanceCostGAM": gam.asNumber(COUNTS_UNITS / MASS_UNITS),
 			"maintenanceReaction": metabolism.maintenance_reaction,
 		}
+		# Group-based soft capacity penalty (see GROUP_PENALTY_MULTIPLE):
+		self.group_penalty_reactions = []
+		self.group_penalty_idx = np.zeros(0, int)
+		self.group_penalty_median = np.zeros(0)
+		if GROUP_PENALTY_MULTIPLE is not None:
+			groups = load_enzyme_capacity_groups()
+			to_base = metabolism.reaction_id_to_base_reaction_id
+			idx, medians, n_grouped = [], [], 0
+			for i, rxn in enumerate(metabolism.reactions_with_catalyst):
+				if CAPACITY_EXEMPT_DIFFUSION and is_pure_diffusion(metabolism.reaction_stoich[rxn]):
+					continue
+				group = groups.get(to_base.get(rxn, rxn), '')
+				n_grouped += group in GROUP_MEDIAN_KCAT
+				idx.append(i)
+				medians.append(GROUP_MEDIAN_KCAT.get(group, UNGROUPED_MEDIAN_KCAT))
+			self.group_penalty_idx = np.array(idx, int)
+			self.group_penalty_median = np.array(medians)
+			self.group_penalty_reactions = [metabolism.reactions_with_catalyst[i] for i in idx]
+			fba_options['objectiveParameters']['capacityPenaltyReactions'] = self.group_penalty_reactions
+			fba_options['objectiveParameters']['capacityPenaltyWeight'] = GROUP_PENALTY_WEIGHT_PER_MM
+			print('Group capacity penalty: {} reaction directions ({} with a group, the rest'
+				' use the overall median)'.format(len(idx), n_grouped))
+
 		self.fba = FluxBalanceAnalysis(**fba_options)
+
+		# Pure-diffusion reactions (exempt from the capacity ceiling),
+		# forward/reverse pairs for netting listener fluxes, optional flux penalty:
+		self.capacity_exempt = np.array([is_pure_diffusion(metabolism.reaction_stoich[r])
+			for r in self.reactions_with_catalyst], dtype=bool)
+		self.reverse_forward_idx, self.reverse_reverse_idx = reverse_pair_indices(
+			self.fba.getReactionIDs())
+		if FLUX_PENALTY_PER_MM is not None:
+			for rxn in self.fba.getReactionIDs():
+				self.fba._solver.setFlowObjectiveCoeff(rxn, FLUX_PENALTY_PER_MM)
 
 		self.metabolite_names = {met: i for i, met in enumerate(self.fba.getOutputMoleculeIDs())}
 		self.aa_names_no_location = [x[:-3] for x in sorted(sim_data.amino_acid_code_to_id_ordered.values())]
@@ -694,7 +904,7 @@ class FluxBalanceAnalysisModel(object):
 			self.fba.setExternalMoleculeLevels(levels, molecules=molecules, force=force, allow_export=True)
 
 	def set_reaction_bounds(self, catalyst_counts, counts_to_molar, coefficient,
-			gtp_to_hydrolyze, oxygen_available=False, gam_atp=0.):
+			gtp_to_hydrolyze, oxygen_available=False, gam_atp=0., time_step=None):
 		"""
 		Set reaction bounds for constrained reactions in the FBA object.
 
@@ -709,6 +919,8 @@ class FluxBalanceAnalysisModel(object):
 				metabolic_reactions_oxygen_inactivated.tsv get an upper bound of 0
 			gam_atp (float): growth-associated maintenance ATP for this step
 				(CONC_UNITS), added to the fixed NGAM flux when GAM_ON_DRY_MASS
+			time_step (Unum or None): length of this step (time units); needed
+				only when CAPACITY_CEILING_KCAT or GROUP_PENALTY_MULTIPLE is set
 		"""
 
 		# Maintenance reactions
@@ -729,9 +941,21 @@ class FluxBalanceAnalysisModel(object):
 
 		# Set hard upper bounds constraints based on enzyme presence
 		# (infinite upper bound) or absence (upper bound of zero)
-		reaction_bounds = np.inf * np.ones(len(self.reactions_with_catalyst))
-		no_rxn_mask = self.catalysis_matrix.dot(catalyst_counts) == 0
+		catalyst_totals = self.catalysis_matrix.dot(catalyst_counts)
+		reaction_bounds = capacity_upper_bounds(catalyst_totals, counts_to_molar,
+			time_step, CAPACITY_CEILING_KCAT,
+			exempt=self.capacity_exempt if CAPACITY_EXEMPT_DIFFUSION else None,
+			min_bound=CAPACITY_MIN_BOUND_MM)
+		no_rxn_mask = catalyst_totals == 0
 		reaction_bounds[no_rxn_mask] = 0
+
+		if GROUP_PENALTY_MULTIPLE is not None:
+			if time_step is None:
+				raise ValueError('time_step is required when GROUP_PENALTY_MULTIPLE is set')
+			allowances = (GROUP_PENALTY_MULTIPLE * self.group_penalty_median
+				* catalyst_totals[self.group_penalty_idx]
+				* time_step.asNumber(units.s) * counts_to_molar.asNumber(CONC_UNITS))
+			self.fba.setCapacityAllowances(self.group_penalty_reactions, allowances)
 		if oxygen_available:
 			reaction_bounds[self.oxygen_inactivated_mask] = 0
 		self.fba.setReactionFluxBounds(self.reactions_with_catalyst,

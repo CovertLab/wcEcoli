@@ -141,6 +141,12 @@ class FluxBalanceAnalysis(object):
 	## Reverse reactions
 	_generatedID_reverseReaction = "{} (reverse)"
 
+	# Capacity penalty: each listed reaction's flux is split into
+	# a free allowance and a penalized excess
+	_generatedID_capacityUse = "capacity use of - "
+	_generatedID_capacityAllowance = "capacity allowance - "
+	_generatedID_capacityExcess = "capacity excess - "
+
 	## Exchange fluxes
 	_generatedID_externalExchange = "external exchange - "
 	_generatedID_internalExchange = "internal exchange - "
@@ -330,12 +336,60 @@ class FluxBalanceAnalysis(object):
 
 		self._initMaintenance(maintenanceCostGAM, maintenanceReaction)
 
+		self._initCapacityPenalty(objectiveParameters)
+
 		# Set up values that will change between runs
 
 		self.setExternalMoleculeLevels(0)
 		self.setInternalMoleculeLevels(0)
 
 		self._buildEqConst()
+
+	def _initCapacityPenalty(self, objectiveParameters):
+		"""
+		Optional soft capacity penalty.
+
+		For each reaction in objectiveParameters['capacityPenaltyReactions'],
+		one unit of reaction flux produces one unit of a "capacity use"
+		pseudo-material, which must leave through either an allowance flow
+		(free, bounded each step by setCapacityAllowances; unbounded until then)
+		or an excess flow (cost objectiveParameters['capacityPenaltyWeight']
+		per unit). So flux up to the allowance is free and flux beyond it pays.
+		getReactionIDs() and reaction fluxes are unchanged.
+		"""
+		params = objectiveParameters or {}
+		self._capacityPenaltyReactions = list(params.get('capacityPenaltyReactions', []))
+		weight = params.get('capacityPenaltyWeight', 0.)
+		reactions = set(self.getReactionIDs())
+		for rxn in self._capacityPenaltyReactions:
+			if rxn not in reactions:
+				raise FBAError('Capacity penalty reaction {} is not a reaction in the network'.format(rxn))
+			use = self._generatedID_capacityUse + rxn
+			allowance = self._generatedID_capacityAllowance + rxn
+			excess = self._generatedID_capacityExcess + rxn
+			self._solver.setFlowMaterialCoeff(rxn, use, 1)
+			self._solver.setFlowMaterialCoeff(allowance, use, -1)
+			self._solver.setFlowMaterialCoeff(excess, use, -1)
+			self._solver.setFlowBounds(allowance, lowerBound=0, upperBound=np.inf)
+			self._solver.setFlowBounds(excess, lowerBound=0, upperBound=np.inf)
+			self._solver.setFlowObjectiveCoeff(excess, weight)
+
+	def setCapacityAllowances(self, reactionIDs, allowances):
+		"""
+		Set the free allowance (flux units per step) for capacity-penalized
+		reactions (flux above it goes through the penalized excess flow).
+		"""
+		for rxn, allowance in zip(reactionIDs, allowances):
+			self._solver.setFlowBounds(self._generatedID_capacityAllowance + rxn,
+				lowerBound=0, upperBound=allowance)
+
+	def getCapacityExcess(self, reactionIDs):
+		"""
+		Flux above the allowance (penalized excess) for capacity-penalized
+		reactions, in flux units per step.
+		"""
+		return self._solver.getFlowRates(
+			[self._generatedID_capacityExcess + rxn for rxn in reactionIDs])
 
 	def _initReactionNetwork(self, reactionStoich):
 		""" Create the reaction network, initializing molecules and biochemical

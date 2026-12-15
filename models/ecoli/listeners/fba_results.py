@@ -10,6 +10,33 @@ from scipy.sparse import csr_matrix
 import wholecell.listeners.listener
 from reconstruction.ecoli.dataclasses.process.metabolism import REVERSE_TAG
 
+def catalyst_flux_load(reaction_fluxes, catalysis_matrix, catalyst_counts):
+	"""
+	Flux attributed to each catalyst, summed over all the reactions it
+	catalyzes. The FBA solves one flux per reaction, so when a reaction has
+	several catalysts, its flux is split among them in proportion to their
+	counts. This is a simplifying assumption, not a solved or measured
+	quantity (it would only be exact if the isozymes had the same kcat and
+	the same substrate saturation).
+
+	Args:
+		reaction_fluxes (np.ndarray[float]): flux of each catalyzed reaction,
+			in the order of the catalysis matrix rows
+		catalysis_matrix (scipy.sparse matrix): reactions x catalysts, 1 where
+			the catalyst catalyzes the reaction
+		catalyst_counts (np.ndarray[float]): count of each catalyst
+
+	Returns:
+		np.ndarray[float]: attributed flux per catalyst (same units as the
+		fluxes); 0 for catalysts with no copies
+	"""
+	counts = np.asarray(catalyst_counts, dtype=float)
+	totals = catalysis_matrix.dot(counts)
+	with np.errstate(divide='ignore', invalid='ignore'):
+		per_copy = np.where(totals > 0, np.asarray(reaction_fluxes, dtype=float) / totals, 0.)
+	return counts * catalysis_matrix.T.dot(per_copy)
+
+
 class FBAResults(wholecell.listeners.listener.Listener):
 	""" FBAResults """
 
@@ -72,6 +99,12 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			(v, (base_rxn_indexes, fba_rxn_indexes)),
 			shape=shape)
 
+		# Per-catalyst flux load: rows of the catalysis matrix
+		# are reactions_with_catalyst; map them to positions in reactionFluxes
+		self.catalyzed_reaction_indexes = np.array([
+			fba_reaction_id_to_index[rxn_id]
+			for rxn_id in self.metabolism.reactions_with_catalyst])
+
 	# Allocate memory
 	def allocate(self):
 		super(FBAResults, self).allocate()
@@ -89,6 +122,7 @@ class FBAResults(wholecell.listeners.listener.Listener):
 		# Args for metabolism functions
 		self.conc_updates = np.zeros(len(self.conc_update_molecules))
 		self.catalyst_counts = np.zeros(len(self.metabolism.catalyst_ids))
+		self.catalyst_flux_load = np.zeros(len(self.metabolism.catalyst_ids))
 		self.translation_gtp = 0.
 		self.coefficient = 0.
 		self.unconstrained_molecules = [False] * len(self.all_external_exchange_molecules)
@@ -99,6 +133,9 @@ class FBAResults(wholecell.listeners.listener.Listener):
 		# Compile reaction fluxes to those of base reactions
 		self.base_reaction_fluxes = self.reaction_mapping_matrix.dot(
 			self.reactionFluxes)
+		self.catalyst_flux_load = catalyst_flux_load(
+			self.reactionFluxes[self.catalyzed_reaction_indexes],
+			self.metabolism.catalysis_matrix, self.catalyst_counts)
 
 	def tableCreate(self, tableWriter):
 		subcolumns = {
@@ -115,6 +152,7 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			'importExchange': 'all_external_exchange_molecules',
 			'conc_updates': 'conc_update_molecules',
 			'catalyst_counts': 'catalyst_ids',
+			'catalyst_flux_load': 'catalyst_ids',
 			}
 
 		tableWriter.writeAttributes(
@@ -128,6 +166,10 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			all_external_exchange_molecules=self.all_external_exchange_molecules,
 			conc_update_molecules=self.conc_update_molecules,
 			catalyst_ids=self.metabolism.catalyst_ids,
+			catalyst_flux_load_method=('flux of each catalyzed reaction (mM/s, as in'
+									   ' reactionFluxes) split among its catalysts in proportion to their counts'
+									   ' (assumes equal kcat and saturation), summed per catalyst (this is just an'
+									   ' attribution rule, not solved by the FBA)'),
 			subcolumns=subcolumns,
 			)
 
@@ -149,6 +191,7 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			media_id=self.media_id,
 			conc_updates=self.conc_updates,
 			catalyst_counts=self.catalyst_counts,
+			catalyst_flux_load=self.catalyst_flux_load,
 			translation_gtp=self.translation_gtp,
 			coefficient=self.coefficient,
 			unconstrained_molecules=self.unconstrained_molecules,

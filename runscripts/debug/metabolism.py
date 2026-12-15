@@ -146,6 +146,7 @@ class MetabolismDebug(scriptBase.ScriptBase):
 		model.set_reaction_bounds(
 			self.catalyst_counts[timestep, :], counts_to_molar,
 			coefficient, self.translation_gtp[timestep],
+			time_step=self.time_step_sizes[timestep],
 			)
 
 		# Constrain reactions based on targets
