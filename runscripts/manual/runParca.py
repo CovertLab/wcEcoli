@@ -76,6 +76,7 @@ class RunParca(scriptBase.ScriptBase):
 			'remove_rrna_operons': args.remove_rrna_operons,
 			'remove_rrff': args.remove_rrff,
 			'stable_rrna': args.stable_rrna,
+			'rnaseq_condition_fold_changes': args.rnaseq_condition_fold_changes,
 			'time': args.time,
 			'python': sys.version.splitlines()[0],
 		}

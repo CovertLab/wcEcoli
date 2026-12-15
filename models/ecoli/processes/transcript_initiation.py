@@ -100,6 +100,46 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 		self.copy_number = sim_data.process.replication.get_average_copy_number
 		self.get_rnap_active_fraction_from_ppGpp = sim_data.process.transcription.get_rnap_active_fraction_from_ppGpp
 
+		# Data-derived synthesis probabilities for each media
+		self.condition_synth_prob = sim._condition_synth_prob
+		self.synth_prob_by_media = {}
+		if self.condition_synth_prob:
+			if self.ppgpp_regulation:
+				raise ValueError(
+					'condition_synth_prob requires ppgpp_regulation to be False.')
+			self.synth_prob_by_media = self._per_copy_synth_prob_by_media(
+				sim_data)
+
+	def _per_copy_synth_prob_by_media(self, sim_data):
+		"""
+		Per-gene-copy synthesis probabilities for each modeled condition, keyed
+		by media ID, from the Parca's data-derived condition fits
+		(condition_data_synth_prob). Per-TU probabilities are divided by the
+		average gene copy number at the condition's doubling time, since they
+		are applied to each promoter copy.
+
+		Returns:
+			dict {media ID (str): ndarray[float]}
+		"""
+		transcription = sim_data.process.transcription
+		if not hasattr(transcription, 'condition_data_synth_prob'):
+			raise ValueError(
+				'condition_synth_prob needs sim_data from a Parca that saves'
+				' condition_data_synth_prob.')
+
+		out = {}
+		for condition, prob in transcription.condition_data_synth_prob.items():
+			tau = sim_data.condition_to_doubling_time[condition].asNumber(
+				units.min)
+			per_copy = np.zeros(self.n_TUs)
+			per_copy[:len(prob)] = (
+				prob / sim_data.process.replication.get_average_copy_number(
+					tau, self.replication_coordinate))
+			per_copy /= per_copy.sum()
+			out[sim_data.conditions[condition]['nutrients']] = per_copy
+
+		return out
+
 	def calculateRequest(self):
 		# Get all inactive RNA polymerases
 		self.inactive_RNAPs.requestAll()
@@ -125,6 +165,21 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 				# without basal prob. For other TUs, it is relative to basal
 				# prob, so a scale of 1 would overexpress them.
 				ppgpp_scale[(ppgpp_scale == 0) & self.no_basal_prob[TU_index]] = 1
+			elif self.condition_synth_prob:
+				# Data-derived probabilities for the current media; transcription
+				# factor effects are not applied. As in vEcoli, tRNA attenuation
+				# adjustments are not added here although transcript elongation
+				# still applies attenuation, so attenuated TUs are expressed
+				# slightly below their targets unless trna_attenuation is off.
+				# Initial conditions (initialize_transcription) still use the
+				# TF model probabilities.
+				if current_media_id not in self.synth_prob_by_media:
+					raise KeyError(
+						f'No condition_data_synth_prob for media {current_media_id}'
+						f' (available: {list(self.synth_prob_by_media)}).')
+				basal_prob = self.synth_prob_by_media[current_media_id]
+				self.fracActiveRnap = self.fracActiveRnapDict[current_media_id]
+				ppgpp_scale = 0
 			else:
 				basal_prob = self.basal_prob
 				self.fracActiveRnap = self.fracActiveRnapDict[current_media_id]

@@ -20,6 +20,7 @@ import numpy as np
 import scipy.optimize
 import scipy.sparse
 
+from reconstruction.ecoli.dataclasses.process.transcription import RNA_SEQ_ANALYSIS
 from reconstruction.ecoli.initialization import create_expected_bulk_container
 from reconstruction.ecoli.simulation_data import SimulationDataEcoli
 from wholecell.containers.bulk_objects_container import BulkObjectsContainer
@@ -42,6 +43,17 @@ PROMOTER_CONVERGENCE_THRESHOLD = 1e-9
 ECOS_0_TOLERANCE = 1e-10  # Tolerance to adjust solver output to 0
 
 BASAL_EXPRESSION_CONDITION = "M9 Glucose minus AAs"
+
+# Used if the rnaseq_condition_fold_changes option is set: modeled conditions
+# whose expression comes from fold changes between their own RNA-seq column
+# and the basal column (BASAL_EXPRESSION_CONDITION) of the RNA-seq data
+# (rna_seq_data/rnaseq_rsem_tpm_mean.tsv, GEO GSE85472) instead of from
+# transcription factor fold changes
+CONDITION_TO_RNASEQ_COLUMN = {
+	'with_aa': 'M9 Glucose plus AAs',
+	}
+# Pseudocount (TPM) added to both datasets when calculating fold changes
+RNASEQ_FC_PSEUDOCOUNT_TPM = 1.0
 
 VERBOSE = 1
 
@@ -79,6 +91,10 @@ def fitSimData_1(raw_data, **kwargs):
 			is not fit to protein synthesis demands
 		disable_rnapoly_capacity_fitting (bool) - if True, RNA polymerase
 			expression is not fit to protein synthesis demands
+		rnaseq_condition_fold_changes (bool) - if True, expression of the
+			conditions in CONDITION_TO_RNASEQ_COLUMN comes from measured RNA-seq
+			fold changes relative to basal instead of from transcription factor
+			fold changes
 	"""
 
 	sim_data = SimulationDataEcoli()
@@ -173,11 +189,29 @@ def save_state(func):
 	return wrapper
 
 @save_state
-def initialize(sim_data, cell_specs, raw_data=None, **kwargs):
+def initialize(sim_data, cell_specs, raw_data=None,
+		rnaseq_condition_fold_changes=False, **kwargs):
 	sim_data.initialize(
 		raw_data = raw_data,
 		basal_expression_condition = BASAL_EXPRESSION_CONDITION,
 		)
+
+	# Conditions whose expression comes from their own RNA-seq data instead of
+	# transcription factor fold changes, mapped to (basal TPM, condition TPM)
+	# dictionaries keyed by gene ID. Stored here since raw_data is not
+	# available in later steps.
+	sim_data.condition_rnaseq_tpm = {}
+	if rnaseq_condition_fold_changes:
+		seq_data = getattr(raw_data.rna_seq_data,
+			f'rnaseq_{RNA_SEQ_ANALYSIS}_mean')
+		basal_tpm = {
+			x['Gene']: x[sim_data.basal_expression_condition]
+			for x in seq_data}
+		for condition, column in CONDITION_TO_RNASEQ_COLUMN.items():
+			cond_tpm = {x['Gene']: x[column] for x in seq_data}
+			sim_data.condition_rnaseq_tpm[condition] = (basal_tpm, cond_tpm)
+		print('Using RNA-seq fold changes instead of transcription factor'
+			f' fold changes for conditions: {list(CONDITION_TO_RNASEQ_COLUMN)}')
 
 	return sim_data, cell_specs
 
@@ -261,6 +295,18 @@ def tf_condition_specs(sim_data, cell_specs, cpus=1,
 		variable_elongation_translation,
 		disable_ribosome_capacity_fitting,
 		disable_rnapoly_capacity_fitting)
+
+	# Keep the synthesis probabilities of each modeled condition as fit from
+	# expression data and growth rate, before promoter fitting replaces the
+	# values of transcription factor targets with what the TF model can
+	# reproduce. Copies are needed since promoter fitting modifies
+	# rna_synth_prob (the same arrays as in cell_specs) in place. Used by the
+	# condition_synth_prob simulation option.
+	sim_data.process.transcription.condition_data_synth_prob = {
+		condition: cell_specs[condition]["synthProb"].copy()
+		for condition in sim_data.condition_active_tfs
+		if condition in cell_specs
+		}
 
 	return sim_data, cell_specs
 
@@ -696,15 +742,23 @@ def buildCombinedConditionCellSpecifications(
 		if conditionKey == "basal":
 			continue
 
-		# Get expression from fold changes for each TF in the given condition
-		fcData = {}
 		conditionValue = sim_data.conditions[conditionKey]
-		for tf in sim_data.condition_active_tfs[conditionKey]:
-			for gene, fc in sim_data.tf_to_fold_change[tf].items():
-				fcData[gene] = fcData.get(gene, 1) * fc
-		for tf in sim_data.condition_inactive_tfs[conditionKey]:
-			for gene, fc in sim_data.tf_to_fold_change[tf].items():
-				fcData[gene] = fcData.get(gene, 1) / fc
+		condition_rnaseq_tpm = getattr(sim_data, 'condition_rnaseq_tpm', {})
+		if conditionKey in condition_rnaseq_tpm:
+			# Get expression from measured fold changes between the
+			# condition's RNA-seq data and the basal RNA-seq data
+			basal_tpm, cond_tpm = condition_rnaseq_tpm[conditionKey]
+			fcData = rnaseqConditionFoldChanges(
+				sim_data.process.transcription, basal_tpm, cond_tpm)
+		else:
+			# Get expression from fold changes for each TF in the given condition
+			fcData = {}
+			for tf in sim_data.condition_active_tfs[conditionKey]:
+				for gene, fc in sim_data.tf_to_fold_change[tf].items():
+					fcData[gene] = fcData.get(gene, 1) * fc
+			for tf in sim_data.condition_inactive_tfs[conditionKey]:
+				for gene, fc in sim_data.tf_to_fold_change[tf].items():
+					fcData[gene] = fcData.get(gene, 1) / fc
 
 		expression, cistron_expression = expressionFromConditionAndFoldChange(
 			sim_data.process.transcription,
@@ -2326,6 +2380,53 @@ def netLossRateFromDilutionAndDegradationRNALinear(doublingTime, degradationRate
 
 	return (np.log(2) / doublingTime + degradationRates) * rnaCounts
 
+
+def rnaseqConditionFoldChanges(transcription, basal_tpm, cond_tpm):
+	"""
+	Calculates fold changes in expression for every mRNA cistron from a
+	condition's RNA-seq data relative to the basal RNA-seq data.
+
+	Fold changes are (condition TPM + 1) / (basal TPM + 1) for mRNA cistrons
+	covered by both datasets. They are rescaled so that the summed basal
+	expression of the adjusted cistrons is unchanged, which leaves the
+	expression of rRNAs, tRNAs and other non-coding RNAs to the rest of the
+	fitting (expressionConverge).
+
+	Inputs
+	------
+	- transcription: Instance of the Transcription class from
+		reconstruction.ecoli.dataclasses.process.transcription, with
+		fit_cistron_expression['basal'] set
+	- basal_tpm {gene ID (str): TPM (float)} - basal RNA-seq data
+	- cond_tpm {gene ID (str): TPM (float)} - condition RNA-seq data
+
+	Returns
+	--------
+	- {cistron ID (str): fold change (float)}
+	"""
+	cistron_data = transcription.cistron_data
+	basal_exp = transcription.fit_cistron_expression['basal']
+
+	cistron_ids = []
+	fcs = []
+	exps = []
+	for i, (cistron_id, gene_id, is_mrna) in enumerate(zip(
+			cistron_data['id'], cistron_data['gene_id'],
+			cistron_data['is_mRNA'])):
+		if not is_mrna or gene_id not in basal_tpm or gene_id not in cond_tpm:
+			continue
+		cistron_ids.append(cistron_id)
+		fcs.append(
+			(cond_tpm[gene_id] + RNASEQ_FC_PSEUDOCOUNT_TPM)
+			/ (basal_tpm[gene_id] + RNASEQ_FC_PSEUDOCOUNT_TPM))
+		exps.append(basal_exp[i])
+
+	fcs = np.array(fcs)
+	exps = np.array(exps)
+	# Keep the summed expression of the adjusted cistrons constant
+	fcs *= exps.sum() / (exps * fcs).sum()
+
+	return dict(zip(cistron_ids, fcs))
 
 def expressionFromConditionAndFoldChange(transcription, condPerturbations, tfFCs):
 	"""

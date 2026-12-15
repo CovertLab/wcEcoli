@@ -99,6 +99,11 @@ Modeling options:
 		rrnD rRNA operon.
 	STABLE_RRNA (int, "0"): if nonzero, the mature rRNA molecules are set to be
 		stable (half-life of 48 hours)
+	RNASEQ_CONDITION_FOLD_CHANGES (int, "0"): if nonzero, the Parca sets the
+		expression of the conditions in CONDITION_TO_RNASEQ_COLUMN
+		(fit_sim_data_1.py, currently with_aa) from measured RNA-seq fold
+		changes relative to basal instead of from transcription factor fold
+		changes
 	VARIABLE_ELONGATION_TRANSCRIPTION (int, "1"): if nonzero, use variable
 		transcription elongation rates for each gene
 	VARIABLE_ELONGATION_TRANSLATION (int, "0"): if nonzero, use variable
@@ -114,6 +119,10 @@ Modeling options:
 		effect if TRNA_CHARGING option is used.
 	PPGPP_REGULATION (int, "1"): if nonzero, ppGpp concentration is determined
 		with kinetic equations
+	CONDITION_SYNTH_PROB (int, "0"): if nonzero, transcript initiation uses the
+		synthesis probabilities fit in the Parca for the current media from
+		expression data and doubling time, without transcription factor
+		effects. Requires PPGPP_REGULATION=0.
 	DISABLE_PPGPP_ELONGATION_INHIBITION (int, "0"): if nonzero, ppGpp inhibition
 		of ribosome elongation (GTPase inhibition) is turned off (max elongation
 		rate is not dependent on ppGpp).  Only has an effect if
@@ -305,12 +314,14 @@ assert PDR_COMBOS in constants.PROTEIN_DEGRADATION_COMBO_OPTIONS, f'{PDR_COMBOS=
 REMOVE_RRNA_OPERONS = bool(int(get_environment("REMOVE_RRNA_OPERONS", DEFAULT_SIMULATION_KWARGS["remove_rrna_operons"])))
 REMOVE_RRFF = bool(int(get_environment("REMOVE_RRFF", DEFAULT_SIMULATION_KWARGS["remove_rrff"])))
 STABLE_RRNA = bool(int(get_environment("STABLE_RRNA", DEFAULT_SIMULATION_KWARGS["stable_rrna"])))
+RNASEQ_CONDITION_FOLD_CHANGES = bool(int(get_environment("RNASEQ_CONDITION_FOLD_CHANGES", DEFAULT_SIMULATION_KWARGS["rnaseq_condition_fold_changes"])))
 VARIABLE_ELONGATION_TRANSCRIPTION = bool(int(get_environment("VARIABLE_ELONGATION_TRANSCRIPTION", DEFAULT_SIMULATION_KWARGS["variable_elongation_transcription"])))
 VARIABLE_ELONGATION_TRANSLATION = bool(int(get_environment("VARIABLE_ELONGATION_TRANSLATION", DEFAULT_SIMULATION_KWARGS["variable_elongation_translation"])))
 TRANSLATION_SUPPLY = bool(int(get_environment("TRANSLATION_SUPPLY", DEFAULT_SIMULATION_KWARGS["translationSupply"])))
 TRNA_CHARGING = bool(int(get_environment("TRNA_CHARGING", DEFAULT_SIMULATION_KWARGS["trna_charging"])))
 AA_SUPPLY_IN_CHARGING = bool(int(get_environment("AA_SUPPLY_IN_CHARGING", DEFAULT_SIMULATION_KWARGS["aa_supply_in_charging"])))
 PPGPP_REGULATION = bool(int(get_environment("PPGPP_REGULATION", DEFAULT_SIMULATION_KWARGS["ppgpp_regulation"])))
+CONDITION_SYNTH_PROB = bool(int(get_environment("CONDITION_SYNTH_PROB", DEFAULT_SIMULATION_KWARGS["condition_synth_prob"])))
 DISABLE_PPGPP_ELONGATION_INHIBITION = bool(int(get_environment("DISABLE_PPGPP_ELONGATION_INHIBITION", DEFAULT_SIMULATION_KWARGS["disable_ppgpp_elongation_inhibition"])))
 SUPERHELICAL_DENSITY = bool(int(get_environment("SUPERHELICAL_DENSITY", DEFAULT_SIMULATION_KWARGS["superhelical_density"])))
 RECYCLE_STALLED_ELONGATION = bool(int(get_environment("RECYCLE_STALLED_ELONGATION", DEFAULT_SIMULATION_KWARGS["recycle_stalled_elongation"])))
@@ -467,6 +478,7 @@ class WorkflowBuilder:
 			"remove_rrna_operons": REMOVE_RRNA_OPERONS,
 			"remove_rrff": REMOVE_RRFF,
 			"stable_rrna": STABLE_RRNA,
+			"rnaseq_condition_fold_changes": RNASEQ_CONDITION_FOLD_CHANGES,
 			"time": SUBMISSION_TIME,
 			"python": sys.version.splitlines()[0],
 			"total_gens": N_GENS,
@@ -482,6 +494,7 @@ class WorkflowBuilder:
 			"trna_charging": TRNA_CHARGING,
 			"aa_supply_in_charging": AA_SUPPLY_IN_CHARGING,
 			"ppgpp_regulation": PPGPP_REGULATION,
+			"condition_synth_prob": CONDITION_SYNTH_PROB,
 			"disable_ppgpp_elongation_inhibition": DISABLE_PPGPP_ELONGATION_INHIBITION,
 			"superhelical_density": SUPERHELICAL_DENSITY,
 			"recycle_stalled_elongation": RECYCLE_STALLED_ELONGATION,
@@ -553,6 +566,7 @@ class WorkflowBuilder:
 				debug=DEBUG_PARCA,
 				disable_ribosome_capacity_fitting=DISABLE_RIBOSOME_CAPACITY_FITTING,
 				disable_rnapoly_capacity_fitting=DISABLE_RNAPOLY_CAPACITY_FITTING,
+				rnaseq_condition_fold_changes=RNASEQ_CONDITION_FOLD_CHANGES,
 				output_metrics_data=os.path.join(
 					KB_DIRECTORY, constants.SERIALIZED_METRICS_DATA_FILENAME)),
 			name="CalculateSimData",
@@ -807,6 +821,7 @@ class WorkflowBuilder:
 							trna_charging=TRNA_CHARGING,
 							aa_supply_in_charging=AA_SUPPLY_IN_CHARGING,
 							ppgpp_regulation=PPGPP_REGULATION,
+							condition_synth_prob=CONDITION_SYNTH_PROB,
 							disable_ppgpp_elongation_inhibition=DISABLE_PPGPP_ELONGATION_INHIBITION,
 							superhelical_density=SUPERHELICAL_DENSITY,
 							recycle_stalled_elongation=RECYCLE_STALLED_ELONGATION,

@@ -2,12 +2,14 @@
 Test fitkb1.py
 """
 
+from types import SimpleNamespace
 import unittest
 
 from reconstruction.ecoli.fit_sim_data_1 import (totalCountFromMassesAndRatios,
 	proteinDistributionFrommRNA, mRNADistributionFromProtein,
 	calculateMinPolymerizingEnzymeByProductDistribution,
-	netLossRateFromDilutionAndDegradationProtein)
+	netLossRateFromDilutionAndDegradationProtein, rnaseqConditionFoldChanges,
+	RNASEQ_FC_PSEUDOCOUNT_TPM)
 
 import numpy as np
 from wholecell.utils import units
@@ -109,3 +111,35 @@ class Test_fitkb1(unittest.TestCase):
 			net.asNumber(1/units.min).tolist(),
 			((np.log(2) / doublingTime).asNumber(1/units.min) + degradationRates.asNumber(1/units.min)).tolist()
 			)
+
+	def test_rnaseqConditionFoldChanges(self):
+		cistron_data = {
+			'id': np.array(['A_RNA', 'B_RNA', 'C_RNA', 'D_RNA', 'E_RNA']),
+			'gene_id': np.array(['A', 'B', 'C', 'D', 'E']),
+			# D is not an mRNA
+			'is_mRNA': np.array([True, True, True, False, True]),
+			}
+		basal_exp = np.array([0.1, 0.2, 0.3, 0.3, 0.1])
+		transcription = SimpleNamespace(
+			cistron_data=cistron_data,
+			fit_cistron_expression={'basal': basal_exp})
+		# E is missing from the condition data
+		basal_tpm = {'A': 9., 'B': 0., 'C': 99., 'D': 50., 'E': 10.}
+		cond_tpm = {'A': 19., 'B': 3., 'C': 49., 'D': 500.}
+
+		fcs = rnaseqConditionFoldChanges(transcription, basal_tpm, cond_tpm)
+
+		# Only mRNA cistrons covered by both datasets are adjusted
+		self.assertEqual(set(fcs), {'A_RNA', 'B_RNA', 'C_RNA'})
+
+		# Fold changes are proportional to the pseudocount ratios
+		pc = RNASEQ_FC_PSEUDOCOUNT_TPM
+		raw = np.array([
+			(19. + pc) / (9. + pc), (3. + pc) / (0. + pc), (49. + pc) / (99. + pc)])
+		ids = ['A_RNA', 'B_RNA', 'C_RNA']
+		out = np.array([fcs[i] for i in ids])
+		np.testing.assert_allclose(out / out[0], raw / raw[0])
+
+		# Summed expression of the adjusted cistrons is unchanged
+		exps = basal_exp[:3]
+		self.assertAlmostEqual((exps * out).sum(), exps.sum())

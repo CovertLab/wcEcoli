@@ -37,6 +37,7 @@ METADATA_KEYS = (
 	'trna_charging',
 	'aa_supply_in_charging',
 	'ppgpp_regulation',
+	'condition_synth_prob',
 	'disable_ppgpp_elongation_inhibition',
 	'superhelical_density',
 	'recycle_stalled_elongation',
@@ -59,6 +60,7 @@ PARCA_KEYS = (
 	'remove_rrna_operons',
 	'remove_rrff',
 	'stable_rrna',
+	'rnaseq_condition_fold_changes',
 	)
 
 SIM_KEYS = (
@@ -78,6 +80,7 @@ SIM_KEYS = (
 	'trna_charging',
 	'aa_supply_in_charging',
 	'ppgpp_regulation',
+	'condition_synth_prob',
 	'disable_ppgpp_elongation_inhibition',
 	'superhelical_density',
 	'recycle_stalled_elongation',
@@ -420,6 +423,11 @@ class ScriptBase(metaclass=abc.ABCMeta):
 		         " removes the rrfF gene from the rrnD operon.")
 		self.define_parameter_bool(parser, 'stable_rrna', False,
 			help="Make the mature rRNA molecules stable.")
+		self.define_parameter_bool(parser, 'rnaseq_condition_fold_changes', False,
+			help="Set the expression of the conditions in"
+				 " CONDITION_TO_RNASEQ_COLUMN (fit_sim_data_1.py, currently"
+				 " with_aa) from measured RNA-seq fold changes relative to"
+				 " basal instead of from transcription factor fold changes.")
 
 		self.define_parameter_bool(parser, 'debug_parca', False,
 			help='Make Parca calculate only one arbitrarily-chosen transcription'
@@ -528,6 +536,12 @@ class ScriptBase(metaclass=abc.ABCMeta):
 				 ' Only has an effect if --trna-charging option is used.')
 		add_bool_option('ppgpp_regulation', 'ppgpp_regulation',
 			help='if true, ppGpp concentration is determined with kinetic equations.')
+		add_bool_option('condition_synth_prob', 'condition_synth_prob',
+			help='if true, transcript initiation uses the synthesis probabilities'
+				 ' fit in the Parca for the current media from expression data'
+				 ' (e.g. RNA-seq with --rnaseq-condition-fold-changes) and'
+				 ' doubling time, without transcription factor effects.'
+				 ' Requires --no-ppgpp-regulation.')
 		add_bool_option('disable_ppgpp_elongation_inhibition', 'disable_ppgpp_elongation_inhibition',
 			help='if nonzero, ppGpp inhibition of ribosome elongation (GTPase'
 				 ' inhibition) is turned off (max elongation rate is not dependent'
