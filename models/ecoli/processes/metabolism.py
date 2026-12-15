@@ -42,8 +42,6 @@ USE_KINETICS = True
 # theoretical maximum for any enzyme. Isozymes' counts are summed per reaction,
 # so an enzyme that catalyzes several reactions gets its full capacity on each
 # (no shared-capacity constraint), and there is no diffusion (kcat/KM) bound.
-# TODO (mia): share one capacity across all of an enzyme's reactions, here, in the
-# group penalty below, and in the planned per-enzyme feasibility constraint.
 CAPACITY_CEILING_KCAT = None  # suggested: 1e6
 # Reactions that only move one species between compartments (A[x] <-> A[y], nothing
 # else in the stoichiometry) are facilitated diffusion through channels or pores
@@ -87,7 +85,7 @@ CAPACITY_MIN_BOUND_MM = None
 # reconstruction/ecoli/scripts/enzyme_capacity/enzyme_capacity_groups.tsv,
 # assigned from EcoCyc pathway classes (see the file header). If set to None,
 # this is not used.
-# TODO (mia): HIGH PRIORITY, fix before the next test with this penalty on. ATP synthase
+# TODO (mia), fix before the next test with this penalty on: ATP synthase
 # (ATPSYN-RXN) is grouped as Central-CE (79/s), but the paper leaves it unassigned, so
 # it should use the overall median (13.7/s). Its allowance is about 6x too high.
 # Some overall reactions also have no group although their steps do. For example,
@@ -95,12 +93,49 @@ CAPACITY_MIN_BOUND_MM = None
 # almost 6x too low. See group_rules.py in the enzyme_capacity folder for other cases.
 GROUP_PENALTY_MULTIPLE = None  # suggested value: 10
 GROUP_PENALTY_WEIGHT_PER_MM = 1e-6
-# CE = carbohydrate and energy, AFN = amino acids, fatty acids and nucleotides
 GROUP_MEDIAN_KCAT = {'Central-CE': 79., 'Central-AFN': 18., 'Intermediate': 5.2, 'Secondary': 2.5}
 UNGROUPED_MEDIAN_KCAT = 13.7
 ENZYME_CAPACITY_GROUPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 	'..', '..', '..', 'reconstruction', 'ecoli', 'scripts', 'enzyme_capacity',
 	'enzyme_capacity_groups.tsv')
+# Adds a stand-in capacity for orphan reactions, which are reactions that are
+# marked as uncatalyzed on EcoCyc lists but are not marked as spontaneous either
+# (so likely, no enzyme is identified, or the model may lack the enzyme).
+# Unless it is specifically marked as spontaneous, its hopefully fair to assume
+# that the reaction might still be dependent on an enzyme over assuming its not,
+# so this is used to act as some what of a stand in for enzymatic capacity
+# until a reaction is marked offically as spontaneous or assigned an enzyme.
+# The limits above need enzyme counts, so without this, orphans carry flux
+# for free while catalyzed routes for the same chemistry are charged. When
+# ORPHAN_PENALTY_MULTIPLE is set, each orphan reaction direction (pure diffusion
+# exempt, as described above) gets a free allowance of:
+# ORPHAN_PENALTY_MULTIPLE x its group's median kcat x a stand-in copy count x time step.
+# - Flux above the allowance costs GROUP_PENALTY_WEIGHT_PER_MM per mM.
+# - ORPHAN_STANDIN_COPIES is the stand-in copy count. 'median' uses the median count of
+#   the known catalyst counts present in that step, but if a number is used
+#   instead, that number will stand in for the orphan enzyme count.
+# - ORPHAN_USE_GROUP_MEDIANS = False uses UNGROUPED_MEDIAN_KCAT for every orphan.
+#   Orphans with no group always use it.
+# - This works with or without GROUP_PENALTY_MULTIPLE.
+# - Spontaneous reactions and reactions that are not in EcoCyc are not penalized.
+# The class of each uncatalyzed base reaction ID is in
+# reconstruction/ecoli/scripts/enzyme_capacity/enzyme_capacity_uncatalyzed.tsv.
+# TODO (mia): check if it's ok to push enzyme_capacity_uncatalyzed.tsv
+ORPHAN_PENALTY_MULTIPLE = None  # suggested value: 10
+ORPHAN_STANDIN_COPIES = 'median'  # or just set a number of copies instead
+ORPHAN_USE_GROUP_MEDIANS = True
+ENZYME_CAPACITY_UNCATALYZED_FILE = os.path.join(os.path.dirname(ENZYME_CAPACITY_GROUPS_FILE),
+	'enzyme_capacity_uncatalyzed.tsv')
+# TODO: add in enzyme feasibility constraint for making sure an enzyme isnt
+#  being used to catalyze two reactions to the enzyme's full capacity at once
+# TODO: add a substrate feasibility limit for spontaneous reactions. They have no
+#  enzyme, so nothing limits their flux now. A very high flux can imply that the cell
+#  holds more of a substrate at one instant than could physically fit in a cell,
+#  since the amount needed at once = flux / the fastest rate each molecule can react.
+#  Possible ideas for setting these limits:
+#  - two substrates: the known speed limit of molecular collisions (diffusion limit,
+#    about 1e8-1e9 /M/s) x the concentrations of both substrates
+#  - one substrate: some maximum rate per molecule x its concentration
 # TODO (mia): remove this once glutamate undersupply situation is solved.
 # Below is a (temporary) numerical safeguard that provides an upper limit on
 # GLT's homeostatic target, as a multiple of each condition's reference
@@ -180,6 +215,58 @@ def load_enzyme_capacity_groups(path=ENZYME_CAPACITY_GROUPS_FILE):
 		rxn, group = [x.strip().strip('"') for x in line.rstrip('\n').split('\t')]
 		groups[rxn] = group
 	return groups
+
+
+def load_uncatalyzed_classes(path=ENZYME_CAPACITY_UNCATALYZED_FILE):
+	"""
+	Read the class of each uncatalyzed base reaction ID.
+
+	Returns:
+		dict[str, str]: base reaction ID -> 'spontaneous', 'orphan' or 'other'
+	"""
+	return load_enzyme_capacity_groups(path)
+
+
+def select_orphan_reactions(reaction_ids, catalyzed, to_base, classes, stoich,
+		exempt_diffusion=True):
+	"""
+	Uncatalyzed reaction directions whose base reaction is an EcoCyc orphan.
+
+	Args:
+		reaction_ids (Iterable[str]): FBA reaction IDs (both directions)
+		catalyzed (Set[str]): reactions with at least one catalyst
+		to_base (Dict[str, str]): reaction ID -> base reaction ID
+		classes (Dict[str, str]): base reaction ID -> class (see
+			load_uncatalyzed_classes)
+		stoich (Dict[str, Dict[str, float]]): reaction ID -> stoichiometry
+		exempt_diffusion (bool): leave out pure-diffusion reactions
+
+	Returns:
+		List[str]: orphan reaction IDs, in the given order
+	"""
+	return [rxn for rxn in reaction_ids
+		if rxn not in catalyzed
+		and classes.get(to_base.get(rxn, rxn)) == 'orphan'
+		and not (exempt_diffusion and is_pure_diffusion(stoich[rxn]))]
+
+
+def standin_copies(catalyst_counts, mode):
+	"""
+	Stand-in enzyme copy count for reactions with no catalyst.
+
+	Args:
+		catalyst_counts (np.ndarray[float]): counts of all catalysts this step
+		mode ('median' or float): 'median' for the median count among catalysts
+			with at least one copy (0 if none), or a fixed number of copies
+
+	Returns:
+		float: stand-in copy count
+	"""
+	if mode == 'median':
+		present = np.asarray(catalyst_counts, dtype=float)
+		present = present[present > 0]
+		return float(np.median(present)) if present.size else 0.
+	return float(mode)
 
 
 def is_pure_diffusion(stoich):
@@ -798,10 +885,29 @@ class FluxBalanceAnalysisModel(object):
 			self.group_penalty_idx = np.array(idx, int)
 			self.group_penalty_median = np.array(medians)
 			self.group_penalty_reactions = [metabolism.reactions_with_catalyst[i] for i in idx]
-			fba_options['objectiveParameters']['capacityPenaltyReactions'] = self.group_penalty_reactions
-			fba_options['objectiveParameters']['capacityPenaltyWeight'] = GROUP_PENALTY_WEIGHT_PER_MM
 			print('Group capacity penalty: {} reaction directions ({} with a group, the rest'
 				' use the overall median)'.format(len(idx), n_grouped))
+
+		# Stand-in capacity for orphan reactions (see ORPHAN_PENALTY_MULTIPLE):
+		self.orphan_penalty_reactions = []
+		self.orphan_penalty_median = np.zeros(0)
+		if ORPHAN_PENALTY_MULTIPLE is not None:
+			groups = load_enzyme_capacity_groups() if ORPHAN_USE_GROUP_MEDIANS else {}
+			to_base = metabolism.reaction_id_to_base_reaction_id
+			self.orphan_penalty_reactions = select_orphan_reactions(
+				sorted(metabolism.reaction_stoich), set(metabolism.reactions_with_catalyst),
+				to_base, load_uncatalyzed_classes(), metabolism.reaction_stoich,
+				CAPACITY_EXEMPT_DIFFUSION)
+			self.orphan_penalty_median = np.array([
+				GROUP_MEDIAN_KCAT.get(groups.get(to_base.get(rxn, rxn), ''), UNGROUPED_MEDIAN_KCAT)
+				for rxn in self.orphan_penalty_reactions])
+			print('Orphan stand-in capacity: {} reaction directions'.format(
+				len(self.orphan_penalty_reactions)))
+
+		penalized = self.group_penalty_reactions + self.orphan_penalty_reactions
+		if penalized:
+			fba_options['objectiveParameters']['capacityPenaltyReactions'] = penalized
+			fba_options['objectiveParameters']['capacityPenaltyWeight'] = GROUP_PENALTY_WEIGHT_PER_MM
 
 		self.fba = FluxBalanceAnalysis(**fba_options)
 
@@ -919,8 +1025,9 @@ class FluxBalanceAnalysisModel(object):
 				metabolic_reactions_oxygen_inactivated.tsv get an upper bound of 0
 			gam_atp (float): growth-associated maintenance ATP for this step
 				(CONC_UNITS), added to the fixed NGAM flux when GAM_ON_DRY_MASS
-			time_step (Unum or None): length of this step (time units); needed
-				only when CAPACITY_CEILING_KCAT or GROUP_PENALTY_MULTIPLE is set
+			time_step (Unum or None): length of this step (time units), needed
+				only when CAPACITY_CEILING_KCAT, GROUP_PENALTY_MULTIPLE or
+				ORPHAN_PENALTY_MULTIPLE is set
 		"""
 
 		# Maintenance reactions
@@ -956,6 +1063,15 @@ class FluxBalanceAnalysisModel(object):
 				* catalyst_totals[self.group_penalty_idx]
 				* time_step.asNumber(units.s) * counts_to_molar.asNumber(CONC_UNITS))
 			self.fba.setCapacityAllowances(self.group_penalty_reactions, allowances)
+
+		if ORPHAN_PENALTY_MULTIPLE is not None:
+			if time_step is None:
+				raise ValueError('time_step is required when ORPHAN_PENALTY_MULTIPLE is set')
+			copies = standin_copies(catalyst_counts, ORPHAN_STANDIN_COPIES)
+			allowances = (ORPHAN_PENALTY_MULTIPLE * self.orphan_penalty_median * copies
+				* time_step.asNumber(units.s) * counts_to_molar.asNumber(CONC_UNITS))
+			self.fba.setCapacityAllowances(self.orphan_penalty_reactions, allowances)
+
 		if oxygen_available:
 			reaction_bounds[self.oxygen_inactivated_mask] = 0
 		self.fba.setReactionFluxBounds(self.reactions_with_catalyst,
