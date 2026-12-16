@@ -83,14 +83,8 @@ CAPACITY_MIN_BOUND_MM = None
 #   but orders of magnitude below homeostatic costs (~1e-2 per mM and up)
 # Groups per base reaction ID are in
 # reconstruction/ecoli/scripts/enzyme_capacity/enzyme_capacity_groups.tsv,
-# assigned from EcoCyc pathway classes (see the file header). If set to None,
-# this is not used.
-# TODO (mia), fix before the next test with this penalty on: ATP synthase
-# (ATPSYN-RXN) is grouped as Central-CE (79/s), but the paper leaves it unassigned, so
-# it should use the overall median (13.7/s). Its allowance is about 6x too high.
-# Some overall reactions also have no group although their steps do. For example,
-# aconitase (RXN-14047, TCA cycle) uses 13.7/s instead of 79/s, so its allowance is
-# almost 6x too low. See group_rules.py in the enzyme_capacity folder for other cases.
+# assigned from EcoCyc pathway classes, with some set manually (see the file
+# header for more information on this). If set to None, this is not used.
 GROUP_PENALTY_MULTIPLE = None  # suggested value: 10
 GROUP_PENALTY_WEIGHT_PER_MM = 1e-6
 GROUP_MEDIAN_KCAT = {'Central-CE': 79., 'Central-AFN': 18., 'Intermediate': 5.2, 'Secondary': 2.5}

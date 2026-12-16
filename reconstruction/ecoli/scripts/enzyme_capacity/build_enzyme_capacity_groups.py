@@ -11,17 +11,21 @@ How a reaction gets its group:
 - A reaction gets the most central group among its pathways. The paper does the same
   for reactions that belong to several modules.
 - The group is left blank if none of the reaction's pathways has one.
+- Reactions in enzyme_capacity_group_overrides.tsv use the group given there instead.
 
 Inputs (exported from EcoCyc with the queries in each file's header):
 - ecocyc_reaction_pathways.tsv: the pathways each reaction is in
 - ecocyc_pathway_classes.tsv: the classes each pathway belongs to
 
+Set by hand:
+- enzyme_capacity_group_overrides.tsv: groups for single reactions, with the reason for each
+
 Reactions are listed by the base IDs that the ParCa uses, so the sim can look them up.
 
-TODO (mia): overall reactions are missed when EcoCyc lists the pathway only on their
-steps (see the TODO in group_rules.py).
+EcoCyc lists some pathways only on the steps of an overall reaction, so a new overall
+reaction in the flat files may get no group and need a row in the overrides file.
 
-Rerun this after changing group_rules.py, either input, or the metabolic reactions in
+Rerun this after changing group_rules.py, any of these files, or the metabolic reactions in
 the flat files. Run from the repo root:
     python reconstruction/ecoli/scripts/enzyme_capacity/build_enzyme_capacity_groups.py
 """
@@ -37,6 +41,7 @@ sys.path.insert(0, HERE)
 from group_rules import group_of  # noqa: E402
 
 FLAT = os.path.join(HERE, '..', '..', 'flat')
+OVERRIDES = os.path.join(HERE, 'enzyme_capacity_group_overrides.tsv')
 OUTPUT = os.path.join(HERE, 'enzyme_capacity_groups.tsv')
 GROUPS = ['Central-CE', 'Central-AFN', 'Intermediate', 'Secondary']
 
@@ -111,12 +116,21 @@ def main():
 			group = min(previous, group, key=GROUPS.index)
 		out[base] = group or previous
 
+	for row in read_tsv(OVERRIDES):
+		base, group = row['base_reaction_id'], row['group']
+		if base not in out:
+			raise ValueError(f'{base} in the overrides file is not a reaction in the model')
+		if group and group not in GROUPS:
+			raise ValueError(f'{base} in the overrides file has an unknown group: {group}')
+		out[base] = group
+
 	with open(OUTPUT, 'w') as f:
 		f.write('# Bar-Even et al. 2011 (Biochemistry 50:4402) metabolic group for each base reaction ID\n')
 		f.write('# (ParCa base IDs). Built by reconstruction/ecoli/scripts/enzyme_capacity/\n')
 		f.write('# build_enzyme_capacity_groups.py from EcoCyc pathway classes, with the rules in\n')
-		f.write('# group_rules.py (modeled on the paper\'s Table S2). Blank = no group (the penalty\n')
-		f.write('# uses the overall median).\n')
+		f.write('# group_rules.py (modeled on the paper\'s Table S2) and the groups set by hand in\n')
+		f.write('# enzyme_capacity_group_overrides.tsv. Blank = no group (the penalty uses the\n')
+		f.write('# overall median).\n')
 		f.write('"base_reaction_id"\t"group"\n')
 		for base in sorted(out):
 			f.write(f'"{base}"\t"{out[base]}"\n')
