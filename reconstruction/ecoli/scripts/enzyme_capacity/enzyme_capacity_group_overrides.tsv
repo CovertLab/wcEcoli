@@ -47,6 +47,7 @@
 "RXN0-1141"	"Intermediate"	"Lipoate attachment"
 "RXN0-5098"	"Intermediate"	"Octanoate attachment (lipoate)"
 "RXN0-5116"	"Central-CE"	"AraB, arabinose breakdown. Table S2 lists arabinose/ribulose/xylulose/xylose interconversion as Central-CE"
+"RXN0-5224"	"Central-CE"	"Carbonic anhydrase. EcoCyc only lists it under cyanate degradation, but it also supplies bicarbonate to PEP carboxylase"
 "RXN0-5329"	"Intermediate"	"N-acetylneuraminate degradation"
 "RXN0-6511"	"Secondary"	"Phenylacetate degradation"
 "THREDEHYD-RXN"	"Central-AFN"	"Threonine deaminase (IlvA, TdcB), isoleucine synthesis and threonine breakdown"
