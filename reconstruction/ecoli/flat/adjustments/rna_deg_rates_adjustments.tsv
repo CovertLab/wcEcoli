@@ -1,5 +1,3 @@
 # Adjustments to get protein expression for certain enzymes required for metabolism				
+# NOTE: with operons on, a row for one gene changes the degradation rate of every TU that contains the gene, so it also changes the other genes on those TUs. Check which TUs a gene is on before adding, changing or removing a row. If another gene on the TU needs the change, consider adding a row for that gene too, so that it's easy for others to know that multiple genes benefitting from the adjustment was intentional (or wasn't, but was kept), and each adjustment honestly describes what is affected.
 "name"	"value"	"units"	"_source"	"_comments"
-"EG11493_RNA"	2		"fit_sim_data_1.py"	"pabC, aminodeoxychorismate lyase"
-"EG10709_RNA"	2		"fit_sim_data_1.py"	"pheS, phenylalanine synthetase subunit; for tRNA charging in anaerobic condition"
-"EG10710_RNA"	2		"fit_sim_data_1.py"	"pheT, phenylalanine synthetase subunit; for tRNA charging in anaerobic condition"
