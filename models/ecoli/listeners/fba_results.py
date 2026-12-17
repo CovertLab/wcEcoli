@@ -112,6 +112,11 @@ class FBAResults(wholecell.listeners.listener.Listener):
 		self.isozyme_flow_ids = ['{} by {}'.format(rxn, enzyme)
 			for rxn, enzyme in getattr(self.metabolism, 'isozyme_flow_ids', [])]
 
+		# Substrate limit for spontaneous reactions (SUBSTRATE_LIMIT in
+		# metabolism.py): these columns exist only when it is on
+		self.substrate_limit_reactions = list(
+			getattr(self.metabolism, 'substrate_limit_reactions', []))
+
 	# Allocate memory
 	def allocate(self):
 		super(FBAResults, self).allocate()
@@ -137,6 +142,9 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			self.enzyme_budget_excess = np.zeros(n_budgets)
 			self.enzyme_budget_flux = np.zeros(n_budgets)
 			self.isozyme_fluxes = np.zeros(len(self.isozyme_flow_ids))
+		if self.substrate_limit_reactions:
+			self.substrate_limit_allowance = np.zeros(len(self.substrate_limit_reactions))
+			self.substrate_limit_excess = np.zeros(len(self.substrate_limit_reactions))
 		self.translation_gtp = 0.
 		self.coefficient = 0.
 		self.unconstrained_molecules = [False] * len(self.all_external_exchange_molecules)
@@ -186,6 +194,14 @@ class FBAResults(wholecell.listeners.listener.Listener):
 					' between isozymes (unlike catalyst_flux_load, which splits by counts)'),
 				)
 
+		if self.substrate_limit_reactions:
+			subcolumns['substrate_limit_allowance'] = 'substrate_limit_reactions'
+			subcolumns['substrate_limit_excess'] = 'substrate_limit_reactions'
+			attributes['substrate_limit_reactions'] = self.substrate_limit_reactions
+			attributes['substrate_limit_method'] = ('free flux (mM/s) of each spontaneous'
+				' reaction direction from its substrate concentrations (SUBSTRATE_LIMIT in'
+				' metabolism.py), and the penalized flux above it (mM/s)')
+
 		tableWriter.writeAttributes(
 			reactionIDs=list(self.fba_reaction_ids),
 			base_reaction_ids=self.base_reaction_ids,
@@ -234,14 +250,21 @@ class FBAResults(wholecell.listeners.listener.Listener):
 
 	def _enzyme_budget_columns(self):
 		"""
-		Shared enzyme budget columns, or none when the budget is off.
+		Shared enzyme budget and substrate limit columns, or none when both are
+		off.
 		"""
-		if not self.share_enzyme_capacity:
-			return {}
-		return dict(
-			enzyme_budget=self.enzyme_budget,
-			enzyme_budget_use=self.enzyme_budget_use,
-			enzyme_budget_excess=self.enzyme_budget_excess,
-			enzyme_budget_flux=self.enzyme_budget_flux,
-			isozyme_fluxes=self.isozyme_fluxes,
-			)
+		columns = {}
+		if self.share_enzyme_capacity:
+			columns.update(
+				enzyme_budget=self.enzyme_budget,
+				enzyme_budget_use=self.enzyme_budget_use,
+				enzyme_budget_excess=self.enzyme_budget_excess,
+				enzyme_budget_flux=self.enzyme_budget_flux,
+				isozyme_fluxes=self.isozyme_fluxes,
+				)
+		if self.substrate_limit_reactions:
+			columns.update(
+				substrate_limit_allowance=self.substrate_limit_allowance,
+				substrate_limit_excess=self.substrate_limit_excess,
+				)
+		return columns

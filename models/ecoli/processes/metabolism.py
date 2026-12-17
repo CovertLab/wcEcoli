@@ -41,6 +41,7 @@ USE_KINETICS = True
 #     FLUX_PENALTY_PER_MM = 1e-7
 #     GROUP_PENALTY_MULTIPLE = 10
 #     ORPHAN_PENALTY_MULTIPLE = 10
+#     SUBSTRATE_LIMIT = True
 #   with the other options below left at their defaults (so no hard ceiling
 #   from CAPACITY_CEILING_KCAT, and SHARE_ENZYME_CAPACITY off)
 
@@ -182,14 +183,57 @@ ENZYME_CAPACITY_UNCATALYZED_FILE = os.path.join(os.path.dirname(ENZYME_CAPACITY_
 # through DcuA in exchange for fumarate, so a little fumarate is excreted.
 SHARE_ENZYME_CAPACITY = False
 
-# TODO: add a substrate feasibility limit for spontaneous reactions. They have no
-#  enzyme, so nothing limits their flux now. A very high flux can imply that the cell
-#  holds more of a substrate at one instant than could physically fit in a cell,
-#  since the amount needed at once = flux / the fastest rate each molecule can react.
-#  Possible ideas for setting these limits:
-#  - two substrates: the known speed limit of molecular collisions (diffusion limit,
-#    about 1e8-1e9 /M/s) x the concentrations of both substrates
-#  - one substrate: some maximum rate per molecule x its concentration
+# Substrate feasibility limit for spontaneous reactions. Since spontaneous rxns
+# have no enzyme, nothing limits their flux, which is intended and mostly fine.
+# However, if a reaction requires a suspiciously high flux that would require more
+# substrate reacting at once than the cell could feasibly hold at a given
+# instant, that flux solution probably should be discouraged. Bounding by the
+# amount needed at once (i.e. using flux/the fastest rate each molecule can
+# react) could thus serve as a way to penalize these likely infeasible solutions.
+# When SUBSTRATE_LIMIT is True, each spontaneous reaction direction (EcoCyc
+# class 'spontaneous' in enzyme_capacity_uncatalyzed.tsv, pure diffusion exempt
+# as above) gets a free allowance per step of:
+#   - one substrate molecule: SUBSTRATE_LIMIT_UNIMOLECULAR_RATE x [A] x time step
+#   - two or more: SUBSTRATE_LIMIT_BIMOLECULAR_RATE x the two lowest substrate
+#     concentrations multiplied together x time step (a species with a
+#     coefficient of 2 or more counts twice), since no step can be faster than
+#     a collision between its two scarcest participants
+# Flux above the allowance costs GROUP_PENALTY_WEIGHT_PER_MM per mM, as for
+# orphans, so the limit is soft and works with or without the other capacity
+# limits. Water and protons (SUBSTRATE_LIMIT_SOLVENTS, any compartment) are not
+# counted as substrates, since water is the solvent and protons are buffered,
+# and a reaction with no other substrate is exempt. Concentrations:
+#   - tracked metabolites (those with a homeostatic target): the larger of the
+#     count at the start of the step and the target, since FBA refills these
+#     pools within the step and the start count alone could block reactions
+#     that the step itself supplies
+#   - every other metabolite has no pool in the FBA (it is a steady-state
+#     intermediate), so it uses SUBSTRATE_STANDIN_CONC_MM
+# Values:
+#   - unimolecular rate:
+#     	(kB x T)/h @ 37 C = (1.380649e-23x310.15)/6.62607015e-34 = 6.46e12 /s,
+#     the frequency factor of transition state theory (Eyring 1935), so the
+#     upper end for any single-molecule step. It should really only bind for
+#     extreme fluxes and not affect most reactions.
+#   - bimolecular rate: 1e10 /M/s = 1e7 /mM/s, about how often two small
+#     molecules can bump into each other in water at 37 C (the diffusion limit).
+#     Smoluchowski's encounter rate (Smoluchowski 1917) with the Stokes-Einstein
+#     diffusion rate gives: (8 x R x T)/(3 x viscosity) =
+#     (8 x 8.314 x 310.15)/(3 x 6.913e-4 Pa s) = 9.95e6 m^3/mol/s = 9.95e9/M/s,
+#     about 1e10 /M/s, with the viscosity of water at 37 C (0.6913 mPa s) from
+#     the IAPWS 2008 formulation (Huber et al. 2009). Molecules likely move
+#     slower in the crowded cytoplasm, so this keeps the limit loose.
+#   - stand-in concentration: 1.4 mM, the upper quartile of the Bennett column
+#     of reconstruction/ecoli/flat/metabolite_concentrations.tsv (which
+#     includes 93 measured metabolites, median 0.18 mM, from Bennett et al. 2009).
+#     The upper quartile rather than the median keeps the limit loose (but
+#     hopefully reasonable) for intermediates whose real pools are unknown.
+SUBSTRATE_LIMIT = False
+SUBSTRATE_LIMIT_UNIMOLECULAR_RATE = 6.46e12  # 1/s
+SUBSTRATE_LIMIT_BIMOLECULAR_RATE = 1e7  # 1/(mM x s)
+SUBSTRATE_STANDIN_CONC_MM = 1.4
+SUBSTRATE_LIMIT_SOLVENTS = ('WATER', 'PROTON')
+
 # TODO (mia): remove this once glutamate undersupply situation is solved.
 # Below is a (temporary) numerical safeguard that provides an upper limit on
 # GLT's homeostatic target, as a multiple of each condition's reference
@@ -304,6 +348,66 @@ def select_orphan_reactions(reaction_ids, catalyzed, to_base, classes, stoich,
 		and not (exempt_diffusion and is_pure_diffusion(stoich[rxn]))]
 
 
+def select_spontaneous_reactions(reaction_ids, catalyzed, to_base, classes, stoich,
+		exempt_diffusion=True):
+	"""
+	Uncatalyzed reaction directions whose base reaction EcoCyc marks spontaneous
+	(arguments as in select_orphan_reactions).
+
+	Returns:
+		List[str]: spontaneous reaction IDs, in the given order
+	"""
+	return [rxn for rxn in reaction_ids
+		if rxn not in catalyzed
+		and classes.get(to_base.get(rxn, rxn)) == 'spontaneous'
+		and not (exempt_diffusion and is_pure_diffusion(stoich[rxn]))]
+
+
+def limiting_substrates(stoich, solvents=SUBSTRATE_LIMIT_SOLVENTS):
+	"""
+	Substrate molecules that limit a spontaneous reaction (see SUBSTRATE_LIMIT).
+
+	Args:
+		stoich (Dict[str, float]): reaction stoichiometry
+		solvents (Iterable[str]): molecule IDs without a compartment tag that
+			are not counted
+
+	Returns:
+		List[str]: substrate IDs, each listed once, or twice when consumed with
+		a coefficient of 2 or more (empty if only solvents are consumed)
+	"""
+	out = []
+	for met, coeff in sorted(stoich.items()):
+		if coeff >= 0 or met.rsplit('[', 1)[0] in solvents:
+			continue
+		out.extend([met] * (2 if -coeff >= 2 else 1))
+	return out
+
+
+def substrate_allowances(substrate_conc, time_step_s, unimolecular_rate, bimolecular_rate):
+	"""
+	Free flux per step for each limited reaction (see SUBSTRATE_LIMIT).
+
+	Args:
+		substrate_conc (List[np.ndarray[float]]): concentration (mM) of each
+			listed substrate of each reaction, as from limiting_substrates
+		time_step_s (float): step length (s)
+		unimolecular_rate (float): maximum rate per molecule (1/s)
+		bimolecular_rate (float): maximum encounter rate (1/(mM x s))
+
+	Returns:
+		np.ndarray[float]: allowance per reaction (mM per step)
+	"""
+	out = np.zeros(len(substrate_conc))
+	for i, conc in enumerate(substrate_conc):
+		conc = np.sort(np.asarray(conc, dtype=float))
+		if conc.size == 1:
+			out[i] = unimolecular_rate * conc[0] * time_step_s
+		else:
+			out[i] = bimolecular_rate * conc[0] * conc[1] * time_step_s
+	return out
+
+
 def standin_copies(catalyst_counts, mode):
 	"""
 	Stand-in enzyme copy count for reactions with no catalyst.
@@ -381,14 +485,15 @@ def shared_budget_setup(catalysis_matrix, reaction_ids, catalyst_ids, rows, medi
 	return scale, options
 
 
-def capacity_penalty_reaction_list(group_reactions, orphan_reactions, share):
+def capacity_penalty_reaction_list(group_reactions, orphan_reactions, share,
+		substrate_reactions=()):
 	"""
 	Reactions that get a per-reaction capacity allowance: the group penalty's
-	(unless the shared enzyme budget replaces them) followed by the orphans'.
+	(unless the shared enzyme budget replaces them), then the orphans', then
+	the substrate-limited spontaneous reactions'.
 	"""
-	if share:
-		return list(orphan_reactions)
-	return list(group_reactions) + list(orphan_reactions)
+	group = [] if share else list(group_reactions)
+	return group + list(orphan_reactions) + list(substrate_reactions)
 
 
 def is_pure_diffusion(stoich):
@@ -715,6 +820,12 @@ class Metabolism(wholecell.processes.process.Process):
 			reaction_fluxes = net_reverse_pairs(reaction_fluxes,
 				self.model.reverse_forward_idx, self.model.reverse_reverse_idx)
 		self.writeToListener("FBAResults", "reactionFluxes", reaction_fluxes / time_step_unitless)
+		if self.model.substrate_limit_reactions:
+			rxns = self.model.substrate_limit_reactions
+			self.writeToListener("FBAResults", "substrate_limit_allowance",
+				self.model.substrate_limit_allowances(time_step) / time_step_unitless)
+			self.writeToListener("FBAResults", "substrate_limit_excess",
+				fba.getCapacityExcess(rxns) / time_step_unitless)
 		if self.model.share_enzyme_capacity:
 			report = self.model.enzyme_budget_report(catalyst_counts, counts_to_molar, time_step)
 			for name, values in report.items():
@@ -1030,6 +1141,28 @@ class FluxBalanceAnalysisModel(object):
 			print('Orphan stand-in capacity: {} reaction directions'.format(
 				len(self.orphan_penalty_reactions)))
 
+		# Substrate limit for spontaneous reactions (see SUBSTRATE_LIMIT)
+		self.substrate_limit_reactions = []  # type: List[str]
+		self.substrate_limit_substrates = []  # type: List[List[str]]
+		if SUBSTRATE_LIMIT:
+			spontaneous = select_spontaneous_reactions(
+				sorted(metabolism.reaction_stoich), set(metabolism.reactions_with_catalyst),
+				metabolism.reaction_id_to_base_reaction_id, load_uncatalyzed_classes(),
+				metabolism.reaction_stoich, CAPACITY_EXEMPT_DIFFUSION)
+			for rxn in spontaneous:
+				substrates = limiting_substrates(metabolism.reaction_stoich[rxn])
+				if substrates:
+					self.substrate_limit_reactions.append(rxn)
+					self.substrate_limit_substrates.append(substrates)
+			tracked = set(self.metaboliteNamesFromNutrients)
+			n_standin = sum(any(m not in tracked for m in subs)
+				for subs in self.substrate_limit_substrates)
+			print('Substrate limit: {} spontaneous reaction directions ({} with a stand-in'
+				' concentration for at least one substrate, {} with only solvents exempt)'.format(
+				len(self.substrate_limit_reactions), n_standin,
+				len(spontaneous) - len(self.substrate_limit_reactions)))
+		self.index_substrate_limits()
+
 		# Shared enzyme budget (see SHARE_ENZYME_CAPACITY): replaces the
 		# per-reaction group allowances, orphans keep theirs
 		self.share_enzyme_capacity = SHARE_ENZYME_CAPACITY
@@ -1044,7 +1177,7 @@ class FluxBalanceAnalysisModel(object):
 			fba_options['objectiveParameters'].update(options)
 
 		penalized = capacity_penalty_reaction_list(self.group_penalty_reactions,
-			self.orphan_penalty_reactions, SHARE_ENZYME_CAPACITY)
+			self.orphan_penalty_reactions, SHARE_ENZYME_CAPACITY, self.substrate_limit_reactions)
 		if penalized:
 			fba_options['objectiveParameters']['capacityPenaltyReactions'] = penalized
 			fba_options['objectiveParameters']['capacityPenaltyWeight'] = GROUP_PENALTY_WEIGHT_PER_MM
@@ -1144,6 +1277,9 @@ class FluxBalanceAnalysisModel(object):
 		# Internal concentrations
 		metabolite_conc = counts_to_molar * metabolite_counts
 		self.fba.setInternalMoleculeLevels(metabolite_conc.asNumber(CONC_UNITS))
+		if self.substrate_limit_reactions:
+			self.tracked_substrate_conc = np.maximum(metabolite_conc.asNumber(CONC_UNITS),
+				[objective.get(m, 0.) for m in self.metaboliteNamesFromNutrients])
 
 		# External concentrations
 		external_molecule_levels = self.update_external_molecule_levels(
@@ -1221,10 +1357,38 @@ class FluxBalanceAnalysisModel(object):
 				* time_step.asNumber(units.s) * counts_to_molar.asNumber(CONC_UNITS))
 			self.fba.setCapacityAllowances(self.orphan_penalty_reactions, allowances)
 
+		if self.substrate_limit_reactions:
+			if time_step is None:
+				raise ValueError('time_step is required when SUBSTRATE_LIMIT is set')
+			self.fba.setCapacityAllowances(self.substrate_limit_reactions,
+				self.substrate_limit_allowances(time_step))
+
 		if oxygen_available:
 			reaction_bounds[self.oxygen_inactivated_mask] = 0
 		self.fba.setReactionFluxBounds(self.reactions_with_catalyst,
 			upperBounds=reaction_bounds, raiseForReversible=False)
+
+	def index_substrate_limits(self):
+		"""
+		Position of each limited substrate among the tracked metabolites, or -1
+		for a substrate with no pool (it uses SUBSTRATE_STANDIN_CONC_MM).
+		"""
+		index = {m: i for i, m in enumerate(self.metaboliteNamesFromNutrients)}
+		self.substrate_limit_idx = [np.array([index.get(m, -1) for m in subs], int)
+			for subs in self.substrate_limit_substrates]
+		self.tracked_substrate_conc = None
+
+	def substrate_limit_allowances(self, time_step):
+		"""
+		Allowance (mM per step) of each substrate-limited reaction, from the
+		levels stored by set_molecule_levels, which must be called first.
+		"""
+		if self.tracked_substrate_conc is None:
+			raise ValueError('set_molecule_levels must be called before the substrate limit is set')
+		levels = np.append(self.tracked_substrate_conc, SUBSTRATE_STANDIN_CONC_MM)
+		conc = [levels[idx] for idx in self.substrate_limit_idx]  # -1 picks the stand-in
+		return substrate_allowances(conc, time_step.asNumber(units.s),
+			SUBSTRATE_LIMIT_UNIMOLECULAR_RATE, SUBSTRATE_LIMIT_BIMOLECULAR_RATE)
 
 	def index_enzyme_budgets(self):
 		"""
