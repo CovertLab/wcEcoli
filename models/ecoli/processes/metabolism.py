@@ -33,6 +33,17 @@ GDCW_BASIS = units.mmol / units.g / units.h
 OXYGEN_ID = 'OXYGEN-MOLECULE[p]'
 
 USE_KINETICS = True
+
+## Enzyme capacity options!
+# - Note that these are intended to be used with USE_KINETICS = False
+# - The current best working combo (as of 12/17/2026) is:
+#     USE_KINETICS = False
+#     FLUX_PENALTY_PER_MM = 1e-7
+#     GROUP_PENALTY_MULTIPLE = 10
+#     ORPHAN_PENALTY_MULTIPLE = 10
+#   with the other options below left at their defaults (so no hard ceiling
+#   from CAPACITY_CEILING_KCAT, and SHARE_ENZYME_CAPACITY off)
+
 # Set an enzyme-capacity ceiling. When set to a turnover number in 1/s, every catalyzed
 # reaction direction gets the upper bound:
 #     ceiling x (summed counts of its catalysts) x time step,
@@ -43,12 +54,14 @@ USE_KINETICS = True
 # so an enzyme that catalyzes several reactions gets its full capacity on each
 # (no shared-capacity constraint), and there is no diffusion (kcat/KM) bound.
 CAPACITY_CEILING_KCAT = None  # suggested: 1e6
+
 # Reactions that only move one species between compartments (A[x] <-> A[y], nothing
 # else in the stoichiometry) are facilitated diffusion through channels or pores
 # (e.g. AqpZ, GlpF, porins, FocA). Since the kcat limit above is for catalysis,
 # these can be exempt from the ceiling and from the group penalty below
 # when this is True:
 CAPACITY_EXEMPT_DIFFUSION = True
+
 # With finite bounds, the LP can stop at objective-neutral cycles at the bounds (e.g.
 # a reaction running forward and reverse at its cap, as after a GLPK primal-to-dual
 # fallback). When the ceiling is on and this is True, the fluxes written to the
@@ -56,6 +69,7 @@ CAPACITY_EXEMPT_DIFFUSION = True
 # the two). Net flux and every metabolite change are unchanged, only gross readouts
 # change.
 NET_REVERSE_PAIRS_IN_LISTENER = True
+
 # Optional tie-breaker: a cost per mM of flux on every reaction direction, so
 # objective-neutral cycles become strictly worse. When set to None, this is off.
 # In replays of a capped basal cell with kinetics on, 1e-7 removed such cycles
@@ -63,10 +77,12 @@ NET_REVERSE_PAIRS_IN_LISTENER = True
 # or more pulled kinetic reactions off their targets. 1e-7 is at GLPK's default
 # optimality tolerance (tol_dj is not set and the LP is not rescaled).
 FLUX_PENALTY_PER_MM = None  # suggested: 1e-7
+
 # Capacity bounds below this (mM per step) are set to 0. Kept as an option for
 # testing whether very small bounds make the LP badly scaled. Setting to None
 # keeps all bounds:
 CAPACITY_MIN_BOUND_MM = None
+
 # Adds a group-based soft capacity penalty. When GROUP_PENALTY_MULTIPLE is set,
 # each catalyzed reaction direction (pure diffusion exempt, as described above)
 # gets a free allowance of:
@@ -92,6 +108,7 @@ UNGROUPED_MEDIAN_KCAT = 13.7
 ENZYME_CAPACITY_GROUPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 	'..', '..', '..', 'reconstruction', 'ecoli', 'scripts', 'enzyme_capacity',
 	'enzyme_capacity_groups.tsv')
+
 # Adds a stand-in capacity for orphan reactions, which are reactions that are
 # marked as uncatalyzed on EcoCyc lists but are not marked as spontaneous either
 # (so likely, no enzyme is identified, or the model may lack the enzyme).
@@ -120,8 +137,51 @@ ORPHAN_STANDIN_COPIES = 'median'  # or just set a number of copies instead
 ORPHAN_USE_GROUP_MEDIANS = True
 ENZYME_CAPACITY_UNCATALYZED_FILE = os.path.join(os.path.dirname(ENZYME_CAPACITY_GROUPS_FILE),
 	'enzyme_capacity_uncatalyzed.tsv')
-# TODO: add in enzyme feasibility constraint for making sure an enzyme isnt
-#  being used to catalyze two reactions to the enzyme's full capacity at once
+
+# Shared enzyme budget for the group penalty. When this is set to True
+# (GROUP_PENALTY_MULTIPLE must also be set), each catalyst gets one budget per
+# step, shared by all the reactions it catalyzes, in place of a separate
+# allowance on each direction:
+#     sum over its reactions of flux/(GROUP_PENALTY_MULTIPLE x the reaction's group median)
+#         <= copies x time step x counts_to_molar
+# Copies are counted per catalyst, as in the catalysis matrix (no subunit scaling).
+# So, this way, forward, reverse and per-catalyst (RXN__CATALYST) rows all draw
+# on the same budget. A reaction with several catalysts gets one flow per
+# catalyst, and the flows must sum to its flux, so the solver chooses how
+# isozymes divide it. Only usage above the budget pays a penalty (the excess),
+# so the limit stays soft and cannot make the FBA infeasible. Pure diffusion
+# stays exempt when CAPACITY_EXEMPT_DIFFUSION is True, orphan allowances are
+# unchanged, and the per-reaction group allowances are not added, so no flux is
+# charged twice. False keeps the per-reaction group penalty and leaves the FBA
+# problem unchanged.
+#
+# Every mM of flux above a budget costs GROUP_PENALTY_WEIGHT_PER_MM, the same
+# as the per-reaction penalty and the orphan limits, whichever group the
+# reaction is in:
+# - Slower groups are already limited more, since each copy gets less free flux.
+# 	Charging by enzyme time instead would also make their excess cost more per
+# 	mM, up to 79/2.5 = 32x for Secondary. This would count the same slowness
+# 	twice, and would turn a reaction placed in the wrong group into a much
+# 	larger error.
+# - If a catalyst has reactions in more than one group, its fastest group sets
+# 	the cost, so excess flux through its slower reactions costs more, by the
+# 	ratio of the medians. At most this is 32x, or 3.2e-5 per mM. Homeostatic
+# 	terms cost (1 - kinetic weight)/target per mM (see _initObjectiveHomeostatic
+# 	in modular_fba.py), so this stays below all of them except those of targets
+# 	above 31,000 mM. Only WATER[c] is that high (about 43,000 mM in a basal
+# 	sim_data after the ParCa's initialize step).
+# In the LP, each budget row is multiplied by GROUP_PENALTY_MULTIPLE x the
+# largest group median. The constraint and its cost are unchanged, but the row's
+# coefficients become ratios of medians (1 to 32), and its bound is in mM of
+# flux per step, on the same scale as the per-reaction allowances. Unscaled
+# budgets would be about 790 times smaller, so GLPK's primal tolerance (tol_bnd,
+# 1e-7 by default, applied as tol x (1 + |bound|), see nf_glpk.py) would be a
+# far larger fraction of a low-copy enzyme's budget.
+#
+# Known side effect in rich media: with this on, some aspartate comes in
+# through DcuA in exchange for fumarate, so a little fumarate is excreted.
+SHARE_ENZYME_CAPACITY = False
+
 # TODO: add a substrate feasibility limit for spontaneous reactions. They have no
 #  enzyme, so nothing limits their flux now. A very high flux can imply that the cell
 #  holds more of a substrate at one instant than could physically fit in a cell,
@@ -261,6 +321,74 @@ def standin_copies(catalyst_counts, mode):
 		present = present[present > 0]
 		return float(np.median(present)) if present.size else 0.
 	return float(mode)
+
+
+def enzyme_budget_terms(catalysis_matrix, reaction_ids, catalyst_ids, rows, medians,
+		reference_kcat):
+	"""
+	Terms of the shared enzyme budget rows (see SHARE_ENZYME_CAPACITY).
+
+	Each row, flux/(multiple x median) summed over a catalyst's reactions <=
+	copies x time step x counts_to_molar, is multiplied by multiple x
+	reference_kcat, which leaves reference_kcat/median as each term's
+	coefficient.
+
+	Args:
+		catalysis_matrix (scipy.sparse matrix): reactions x catalysts, nonzero
+			where the catalyst catalyzes the reaction
+		reaction_ids (List[str]): reaction ID of each catalysis matrix row
+		catalyst_ids (List[str]): catalyst ID of each catalysis matrix column
+		rows (np.ndarray[int]): catalysis matrix rows that draw on a budget
+			(pure diffusion already left out)
+		medians (np.ndarray[float]): group median kcat (1/s) of each of rows
+		reference_kcat (float): kcat (1/s) that sets the LP scale of the rows
+
+	Returns:
+		List[Tuple[str, str, float]]: (reaction ID, catalyst ID, coefficient)
+	"""
+	matrix = csr_matrix(catalysis_matrix)
+	terms = []
+	for row, median in zip(rows, medians):
+		for col in matrix.indices[matrix.indptr[row]:matrix.indptr[row + 1]]:
+			terms.append((reaction_ids[row], catalyst_ids[col], reference_kcat / median))
+	return terms
+
+
+def shared_budget_setup(catalysis_matrix, reaction_ids, catalyst_ids, rows, medians,
+		multiple, weight_per_mm, group_medians):
+	"""
+	Settings for the shared enzyme budget (see SHARE_ENZYME_CAPACITY).
+
+	Args:
+		catalysis_matrix, reaction_ids, catalyst_ids, rows, medians: as in
+			enzyme_budget_terms
+		multiple (float): GROUP_PENALTY_MULTIPLE
+		weight_per_mm (float): GROUP_PENALTY_WEIGHT_PER_MM
+		group_medians (Dict[str, float]): GROUP_MEDIAN_KCAT, the largest of which
+			sets the LP scale
+
+	Returns:
+		Tuple[float, dict]: LP scale of the budget rows (multiple x the largest
+		group median), and the entries to add to the FBA objectiveParameters
+	"""
+	reference_kcat = max(group_medians.values())
+	scale = multiple * reference_kcat
+	options = {
+		'enzymeBudgetTerms': enzyme_budget_terms(catalysis_matrix, reaction_ids,
+			catalyst_ids, rows, medians, reference_kcat),
+		'enzymeBudgetWeight': weight_per_mm,
+		}
+	return scale, options
+
+
+def capacity_penalty_reaction_list(group_reactions, orphan_reactions, share):
+	"""
+	Reactions that get a per-reaction capacity allowance: the group penalty's
+	(unless the shared enzyme budget replaces them) followed by the orphans'.
+	"""
+	if share:
+		return list(orphan_reactions)
+	return list(group_reactions) + list(orphan_reactions)
 
 
 def is_pure_diffusion(stoich):
@@ -587,6 +715,10 @@ class Metabolism(wholecell.processes.process.Process):
 			reaction_fluxes = net_reverse_pairs(reaction_fluxes,
 				self.model.reverse_forward_idx, self.model.reverse_reverse_idx)
 		self.writeToListener("FBAResults", "reactionFluxes", reaction_fluxes / time_step_unitless)
+		if self.model.share_enzyme_capacity:
+			report = self.model.enzyme_budget_report(catalyst_counts, counts_to_molar, time_step)
+			for name, values in report.items():
+				self.writeToListener("FBAResults", name, values)
 		self.writeToListener("FBAResults", "externalExchangeFluxes", converted_exchange_fluxes)
 		self.writeToListener("FBAResults", "objectiveValue", fba.getObjectiveValue())
 		self.writeToListener("FBAResults", "shadowPrices", fba.getShadowPrices(self.model.metaboliteNamesFromNutrients))
@@ -898,12 +1030,31 @@ class FluxBalanceAnalysisModel(object):
 			print('Orphan stand-in capacity: {} reaction directions'.format(
 				len(self.orphan_penalty_reactions)))
 
-		penalized = self.group_penalty_reactions + self.orphan_penalty_reactions
+		# Shared enzyme budget (see SHARE_ENZYME_CAPACITY): replaces the
+		# per-reaction group allowances, orphans keep theirs
+		self.share_enzyme_capacity = SHARE_ENZYME_CAPACITY
+		self.enzyme_budget_scale = 1.
+		if SHARE_ENZYME_CAPACITY:
+			if GROUP_PENALTY_MULTIPLE is None:
+				raise ValueError('SHARE_ENZYME_CAPACITY needs GROUP_PENALTY_MULTIPLE to be set')
+			self.enzyme_budget_scale, options = shared_budget_setup(
+				self.catalysis_matrix, self.reactions_with_catalyst, self.catalyst_ids,
+				self.group_penalty_idx, self.group_penalty_median, GROUP_PENALTY_MULTIPLE,
+				GROUP_PENALTY_WEIGHT_PER_MM, GROUP_MEDIAN_KCAT)
+			fba_options['objectiveParameters'].update(options)
+
+		penalized = capacity_penalty_reaction_list(self.group_penalty_reactions,
+			self.orphan_penalty_reactions, SHARE_ENZYME_CAPACITY)
 		if penalized:
 			fba_options['objectiveParameters']['capacityPenaltyReactions'] = penalized
 			fba_options['objectiveParameters']['capacityPenaltyWeight'] = GROUP_PENALTY_WEIGHT_PER_MM
 
 		self.fba = FluxBalanceAnalysis(**fba_options)
+
+		self.index_enzyme_budgets()
+		if SHARE_ENZYME_CAPACITY:
+			print('Shared enzyme budget: {} catalysts, {} isozyme flows (group allowances'
+				' replaced)'.format(len(self.enzyme_budget_ids), len(self.isozyme_flow_ids)))
 
 		# Pure-diffusion reactions (exempt from the capacity ceiling),
 		# forward/reverse pairs for netting listener fluxes, optional flux penalty:
@@ -1053,10 +1204,14 @@ class FluxBalanceAnalysisModel(object):
 		if GROUP_PENALTY_MULTIPLE is not None:
 			if time_step is None:
 				raise ValueError('time_step is required when GROUP_PENALTY_MULTIPLE is set')
-			allowances = (GROUP_PENALTY_MULTIPLE * self.group_penalty_median
-				* catalyst_totals[self.group_penalty_idx]
-				* time_step.asNumber(units.s) * counts_to_molar.asNumber(CONC_UNITS))
-			self.fba.setCapacityAllowances(self.group_penalty_reactions, allowances)
+			if self.share_enzyme_capacity:
+				self.fba.setEnzymeBudgets(self.enzyme_budget_ids,
+					self.enzyme_budgets(catalyst_counts, counts_to_molar, time_step))
+			else:
+				allowances = (GROUP_PENALTY_MULTIPLE * self.group_penalty_median
+					* catalyst_totals[self.group_penalty_idx]
+					* time_step.asNumber(units.s) * counts_to_molar.asNumber(CONC_UNITS))
+				self.fba.setCapacityAllowances(self.group_penalty_reactions, allowances)
 
 		if ORPHAN_PENALTY_MULTIPLE is not None:
 			if time_step is None:
@@ -1070,6 +1225,61 @@ class FluxBalanceAnalysisModel(object):
 			reaction_bounds[self.oxygen_inactivated_mask] = 0
 		self.fba.setReactionFluxBounds(self.reactions_with_catalyst,
 			upperBounds=reaction_bounds, raiseForReversible=False)
+
+	def index_enzyme_budgets(self):
+		"""
+		Catalysts with a shared budget and the isozyme flows, as built in
+		self.fba (empty when SHARE_ENZYME_CAPACITY is off).
+		"""
+		catalyst_index = {c: i for i, c in enumerate(self.catalyst_ids)}
+		self.enzyme_budget_ids = self.fba.getEnzymeBudgetIDs()  # type: List[str]
+		self.enzyme_budget_catalyst_idx = np.array(
+			[catalyst_index[c] for c in self.enzyme_budget_ids], int)
+		self.isozyme_flow_ids = self.fba.getIsozymeFlowIDs()  # type: List[Tuple[str, str]]
+
+	def enzyme_budgets(self, catalyst_counts, counts_to_molar, time_step):
+		"""
+		Each budgeted catalyst's budget for this step, copies x time step x
+		counts_to_molar, in LP units (multiplied by enzyme_budget_scale, see
+		SHARE_ENZYME_CAPACITY).
+
+		Returns:
+			np.ndarray[float]: budget per catalyst in enzyme_budget_ids order
+		"""
+		copies = np.asarray(catalyst_counts, dtype=float)[self.enzyme_budget_catalyst_idx]
+		return (self.enzyme_budget_scale * copies * time_step.asNumber(units.s)
+			* counts_to_molar.asNumber(CONC_UNITS))
+
+	def enzyme_budget_report(self, catalyst_counts, counts_to_molar, time_step):
+		"""
+		Shared enzyme budget results for the FBAResults listener, per second so
+		they match reactionFluxes.
+
+		Returns:
+			dict[str, np.ndarray[float]]:
+				'enzyme_budget': copies x counts_to_molar (mM of enzyme), the budget
+					divided by the step length
+				'enzyme_budget_use': sum over the catalyst's reactions of
+					flux (mM/s) / (GROUP_PENALTY_MULTIPLE x group median), the mM of
+					enzyme that flux needs at that rate
+				'enzyme_budget_excess': use above the budget (mM of enzyme), the
+					penalized part
+				'enzyme_budget_flux': flux the catalyst carries (mM/s), from the
+					solver's split
+				'isozyme_fluxes': flux of each isozyme flow (mM/s), in
+					isozyme_flow_ids order
+		"""
+		dt = time_step.asNumber(units.s)
+		to_enzyme = 1. / (self.enzyme_budget_scale * dt)
+		ids = self.enzyme_budget_ids
+		copies = np.asarray(catalyst_counts, dtype=float)[self.enzyme_budget_catalyst_idx]
+		return {
+			'enzyme_budget': copies * counts_to_molar.asNumber(CONC_UNITS),
+			'enzyme_budget_use': self.fba.getEnzymeBudgetUse(ids) * to_enzyme,
+			'enzyme_budget_excess': self.fba.getEnzymeBudgetExcess(ids) * to_enzyme,
+			'enzyme_budget_flux': self.fba.getEnzymeBudgetFluxes(ids) / dt,
+			'isozyme_fluxes': self.fba.getIsozymeFlows() / dt,
+			}
 
 	def set_reaction_targets(self, kinetic_enzyme_counts,
 			kinetic_substrate_counts, counts_to_molar, time_step):

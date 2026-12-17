@@ -105,6 +105,13 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			fba_reaction_id_to_index[rxn_id]
 			for rxn_id in self.metabolism.reactions_with_catalyst])
 
+		# Shared enzyme budget (SHARE_ENZYME_CAPACITY in metabolism.py): these
+		# columns exist only when it is on
+		self.share_enzyme_capacity = getattr(self.metabolism, 'share_enzyme_capacity', False)
+		self.enzyme_budget_ids = list(getattr(self.metabolism, 'enzyme_budget_ids', []))
+		self.isozyme_flow_ids = ['{} by {}'.format(rxn, enzyme)
+			for rxn, enzyme in getattr(self.metabolism, 'isozyme_flow_ids', [])]
+
 	# Allocate memory
 	def allocate(self):
 		super(FBAResults, self).allocate()
@@ -123,6 +130,13 @@ class FBAResults(wholecell.listeners.listener.Listener):
 		self.conc_updates = np.zeros(len(self.conc_update_molecules))
 		self.catalyst_counts = np.zeros(len(self.metabolism.catalyst_ids))
 		self.catalyst_flux_load = np.zeros(len(self.metabolism.catalyst_ids))
+		if self.share_enzyme_capacity:
+			n_budgets = len(self.enzyme_budget_ids)
+			self.enzyme_budget = np.zeros(n_budgets)
+			self.enzyme_budget_use = np.zeros(n_budgets)
+			self.enzyme_budget_excess = np.zeros(n_budgets)
+			self.enzyme_budget_flux = np.zeros(n_budgets)
+			self.isozyme_fluxes = np.zeros(len(self.isozyme_flow_ids))
 		self.translation_gtp = 0.
 		self.coefficient = 0.
 		self.unconstrained_molecules = [False] * len(self.all_external_exchange_molecules)
@@ -154,6 +168,23 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			'catalyst_counts': 'catalyst_ids',
 			'catalyst_flux_load': 'catalyst_ids',
 			}
+		attributes = {}
+		if self.share_enzyme_capacity:
+			for name in ('enzyme_budget', 'enzyme_budget_use', 'enzyme_budget_excess',
+					'enzyme_budget_flux'):
+				subcolumns[name] = 'enzyme_budget_ids'
+			subcolumns['isozyme_fluxes'] = 'isozyme_flow_ids'
+			attributes = dict(
+				enzyme_budget_ids=self.enzyme_budget_ids,
+				isozyme_flow_ids=self.isozyme_flow_ids,
+				enzyme_budget_method=('shared budget per catalyst (SHARE_ENZYME_CAPACITY in'
+					' metabolism.py), per second: enzyme_budget is copies x counts_to_molar (mM'
+					' of enzyme), enzyme_budget_use is the sum over its reactions of flux (mM/s) /'
+					' (GROUP_PENALTY_MULTIPLE x group median kcat) (mM of enzyme),'
+					' enzyme_budget_excess is the penalized use above the budget,'
+					' enzyme_budget_flux and isozyme_fluxes (mM/s) are the solver\'s own split'
+					' between isozymes (unlike catalyst_flux_load, which splits by counts)'),
+				)
 
 		tableWriter.writeAttributes(
 			reactionIDs=list(self.fba_reaction_ids),
@@ -171,6 +202,7 @@ class FBAResults(wholecell.listeners.listener.Listener):
 									   ' (assumes equal kcat and saturation), summed per catalyst (this is just an'
 									   ' attribution rule, not solved by the FBA)'),
 			subcolumns=subcolumns,
+			**attributes,
 			)
 
 
@@ -197,4 +229,19 @@ class FBAResults(wholecell.listeners.listener.Listener):
 			unconstrained_molecules=self.unconstrained_molecules,
 			constrained_molecules=self.constrained_molecules,
 			uptake_constraints=self.uptake_constraints,
+			**self._enzyme_budget_columns(),
+			)
+
+	def _enzyme_budget_columns(self):
+		"""
+		Shared enzyme budget columns, or none when the budget is off.
+		"""
+		if not self.share_enzyme_capacity:
+			return {}
+		return dict(
+			enzyme_budget=self.enzyme_budget,
+			enzyme_budget_use=self.enzyme_budget_use,
+			enzyme_budget_excess=self.enzyme_budget_excess,
+			enzyme_budget_flux=self.enzyme_budget_flux,
+			isozyme_fluxes=self.isozyme_fluxes,
 			)

@@ -1,4 +1,4 @@
-from typing import Dict, Type
+from typing import Dict, List, Tuple, Type
 import warnings
 
 import numpy as np
@@ -146,6 +146,15 @@ class FluxBalanceAnalysis(object):
 	_generatedID_capacityUse = "capacity use of - "
 	_generatedID_capacityAllowance = "capacity allowance - "
 	_generatedID_capacityExcess = "capacity excess - "
+
+	# Shared enzyme budget: one budget row per enzyme, summed over the
+	# reactions it catalyzes, and one flow per enzyme for reactions with
+	# several enzymes (isozymes), so the solver splits their flux
+	_generatedID_isozymeSplit = "isozyme split of - "
+	_generatedID_isozymeFlow = "isozyme flow of - {} - by - {}"
+	_generatedID_enzymeBudgetUse = "enzyme budget use of - "
+	_generatedID_enzymeBudgetAllowance = "enzyme budget allowance - "
+	_generatedID_enzymeBudgetExcess = "enzyme budget excess - "
 
 	## Exchange fluxes
 	_generatedID_externalExchange = "external exchange - "
@@ -338,6 +347,8 @@ class FluxBalanceAnalysis(object):
 
 		self._initCapacityPenalty(objectiveParameters)
 
+		self._initEnzymeBudget(objectiveParameters)
+
 		# Set up values that will change between runs
 
 		self.setExternalMoleculeLevels(0)
@@ -390,6 +401,159 @@ class FluxBalanceAnalysis(object):
 		"""
 		return self._solver.getFlowRates(
 			[self._generatedID_capacityExcess + rxn for rxn in reactionIDs])
+
+	def _initEnzymeBudget(self, objectiveParameters):
+		"""
+		Optional shared enzyme budget
+
+		objectiveParameters['enzymeBudgetTerms'] lists (reaction ID, enzyme ID,
+		coefficient) for every reaction direction that draws on an enzyme's
+		budget. For each enzyme, a "budget use" pseudo-material balances:
+
+			sum over its reactions of coefficient x flow
+				= allowance flow + excess flow
+
+		The allowance flow is free and bounded each step by setEnzymeBudgets
+		(unbounded until then). The excess flow is unbounded, so this can never
+		make the problem infeasible. Excess costs
+		objectiveParameters['enzymeBudgetWeight'] per unit of flux above the
+		budget, whatever the enzyme's coefficients are. To do this, the cost per
+		unit of excess is the weight divided by the enzyme's smallest coefficient
+		(its fastest reaction). If an enzyme's coefficients differ, flux through
+		its slower reactions costs more, by the ratio of the coefficients.
+
+		A reaction with one enzyme adds its own flux to the enzyme's row. A
+		rxn with several enzymes gets one isozyme flow per enzyme, an "isozyme
+		split" pseudo-material forces those flows to sum to the rxn's flux, and
+		each flow adds to its own enzyme's row, so the solver chooses the split.
+		getReactionIDs() and reaction fluxes are unchanged. With no terms,
+		nothing is added to the problem.
+		"""
+		params = objectiveParameters or {}
+		terms = list(params.get('enzymeBudgetTerms', []))
+		weight = params.get('enzymeBudgetWeight', 0.)
+		self._enzymeBudgetEnzymes = []  # type: List[str]
+		self._enzymeBudgetFlows = {}  # type: Dict[str, List[str]]
+		self._enzymeBudgetMinCoefficient = {}  # type: Dict[str, float]
+		self._isozymeFlows = []  # type: List[Tuple[str, str]]
+		self._isozymeFlowsByEnzyme = {}  # type: Dict[str, List[str]]
+		if not terms:
+			return
+
+		reactions = set(self.getReactionIDs())
+		enzymes_by_reaction = {}  # type: Dict[str, List[Tuple[str, float]]]
+		for rxn, enzyme, coefficient in terms:
+			if rxn not in reactions:
+				raise FBAError('Enzyme budget reaction {} is not a reaction in the network'.format(rxn))
+			if not coefficient > 0:
+				raise FBAError('Enzyme budget coefficient for {} by {} must be positive'.format(rxn, enzyme))
+			listed = enzymes_by_reaction.setdefault(rxn, [])
+			if any(e == enzyme for e, _ in listed):
+				raise FBAError('Enzyme budget term for {} by {} is listed twice'.format(rxn, enzyme))
+			listed.append((enzyme, float(coefficient)))
+
+		for rxn in sorted(enzymes_by_reaction):
+			listed = enzymes_by_reaction[rxn]
+			if len(listed) == 1:
+				enzyme, coefficient = listed[0]
+				self._addEnzymeBudgetUse(enzyme, rxn, coefficient)
+				continue
+			split = self._generatedID_isozymeSplit + rxn
+			self._solver.setFlowMaterialCoeff(rxn, split, 1)
+			for enzyme, coefficient in listed:
+				flow = self._generatedID_isozymeFlow.format(rxn, enzyme)
+				self._solver.setFlowMaterialCoeff(flow, split, -1)
+				self._solver.setFlowBounds(flow, lowerBound=0, upperBound=np.inf)
+				self._addEnzymeBudgetUse(enzyme, flow, coefficient)
+				self._isozymeFlows.append((rxn, enzyme))
+				self._isozymeFlowsByEnzyme.setdefault(enzyme, []).append(flow)
+
+		for enzyme in self._enzymeBudgetEnzymes:
+			use = self._generatedID_enzymeBudgetUse + enzyme
+			allowance = self._generatedID_enzymeBudgetAllowance + enzyme
+			excess = self._generatedID_enzymeBudgetExcess + enzyme
+			self._solver.setFlowMaterialCoeff(allowance, use, -1)
+			self._solver.setFlowMaterialCoeff(excess, use, -1)
+			self._solver.setFlowBounds(allowance, lowerBound=0, upperBound=np.inf)
+			self._solver.setFlowBounds(excess, lowerBound=0, upperBound=np.inf)
+			self._solver.setFlowObjectiveCoeff(excess,
+				weight / self._enzymeBudgetMinCoefficient[enzyme])
+
+	def _addEnzymeBudgetUse(self, enzyme, flow, coefficient):
+		"""
+		Add coefficient x flow to an enzyme's budget use.
+		"""
+		if enzyme not in self._enzymeBudgetFlows:
+			self._enzymeBudgetEnzymes.append(enzyme)
+			self._enzymeBudgetFlows[enzyme] = []
+			self._enzymeBudgetMinCoefficient[enzyme] = coefficient
+		self._enzymeBudgetFlows[enzyme].append(flow)
+		self._enzymeBudgetMinCoefficient[enzyme] = min(coefficient,
+			self._enzymeBudgetMinCoefficient[enzyme])
+		self._solver.setFlowMaterialCoeff(flow, self._generatedID_enzymeBudgetUse + enzyme,
+			coefficient)
+
+	def getEnzymeBudgetIDs(self):
+		"""
+		Enzymes with a shared budget, in the order budgets are reported.
+		"""
+		return list(self._enzymeBudgetEnzymes)
+
+	def getIsozymeFlowIDs(self):
+		"""
+		(reaction ID, enzyme ID) of each isozyme flow, in reporting order.
+		"""
+		return list(self._isozymeFlows)
+
+	def setEnzymeBudgets(self, enzymeIDs, budgets):
+		"""
+		Set each enzyme's free budget (in the units of the budget terms).
+
+		An enzyme with a budget of 0 or less also has its isozyme flows bounded
+		at 0, so an enzyme with no copies cannot carry any flux through this
+		budget. Its single-enzyme reactions are not changed here (the caller's
+		bounds on them apply).
+		"""
+		for enzyme, budget in zip(enzymeIDs, budgets):
+			self._solver.setFlowBounds(self._generatedID_enzymeBudgetAllowance + enzyme,
+				lowerBound=0, upperBound=max(float(budget), 0.))
+			upper = np.inf if budget > 0 else 0.
+			for flow in self._isozymeFlowsByEnzyme.get(enzyme, ()):
+				self._solver.setFlowBounds(flow, lowerBound=0, upperBound=upper)
+
+	def getEnzymeBudgetUse(self, enzymeIDs):
+		"""
+		Budget use (allowance plus excess) of each enzyme, in budget units.
+		"""
+		allowance = self._solver.getFlowRates(
+			[self._generatedID_enzymeBudgetAllowance + e for e in enzymeIDs])
+		return np.asarray(allowance) + np.asarray(self.getEnzymeBudgetExcess(enzymeIDs))
+
+	def getEnzymeBudgetExcess(self, enzymeIDs):
+		"""
+		Penalized budget use above each enzyme's budget, in budget units.
+		"""
+		return np.asarray(self._solver.getFlowRates(
+			[self._generatedID_enzymeBudgetExcess + e for e in enzymeIDs]))
+
+	def getIsozymeFlows(self):
+		"""
+		Flux carried by each isozyme flow (flux units per step).
+		"""
+		return np.asarray(self._solver.getFlowRates(
+			[self._generatedID_isozymeFlow.format(r, e) for r, e in self._isozymeFlows]))
+
+	def getEnzymeBudgetFluxes(self, enzymeIDs):
+		"""
+		Flux each budgeted enzyme carries, summed over its reactions (flux units
+		per step), from the solver's own isozyme split.
+		"""
+		out = np.zeros(len(enzymeIDs))
+		for i, enzyme in enumerate(enzymeIDs):
+			flows = self._enzymeBudgetFlows.get(enzyme, [])
+			if flows:
+				out[i] = np.sum(self._solver.getFlowRates(flows))
+		return out
 
 	def _initReactionNetwork(self, reactionStoich):
 		""" Create the reaction network, initializing molecules and biochemical
