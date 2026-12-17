@@ -257,6 +257,43 @@ SUBSTRATE_LIMIT_SOLVENTS = ('WATER', 'PROTON')
 # used here was just chosen to sit slightly above that.
 AA_TARGET_MAX_FOLD = {'GLT[c]': 1.5}
 
+## First version of the windup solution:
+# Anti-windup by conditional integration. When AA_TARGET_HOLD is True, an
+# amino acid whose pool fell short of its target in the last FBA step keeps
+# its target from rising this step (decreases still apply). Targets of
+# amino acids the FBA meets update exactly as before. The shortfall is
+# judged on the counts after the FBA update (metabolite_counts_final)
+# against the target used in that same step, since counts read at the start
+# of the next step are already lower after tRNA charging and would make
+# healthy cells look short. Without this, a target integrates the supply
+# estimate while the FBA makes nothing (for example, Met in acetate daughters
+# born with 0 MetB went from 0.13 mM to 34 mM in 52 min and 92 mM by
+# 145 min), and since the homeostatic term is relative to the target, each
+# mM made is then worth less as the target grows. Linked metabolites (SAM
+# follows Met, see linked_metabolites.tsv) are computed from the held
+# target, so they are held too with no extra code. The first step of each
+# generation still sets targets to current counts. Off by default, and with
+# it off every target is updated exactly as before:
+AA_TARGET_HOLD = False
+# A pool counts as short when its final count is below
+#     target x (1 - AA_TARGET_HOLD_REL_TOL) - AA_TARGET_HOLD_ABS_COUNTS
+# - AA_TARGET_HOLD_ABS_COUNTS: stochasticRound changes each count by less
+#   than 1, so a pool the FBA met exactly can end up to 1 count below it.
+# - AA_TARGET_HOLD_REL_TOL: covers solver error. It was set from logged basal
+#   and rich sims (with the enzyme capacity limits on and kinetics off), by
+#   taking the 99.9th percentile of the relative miss for each amino acid,
+#   then the median across amino acids. That gave 0, since every amino acid
+#   ended every step within 1 count of its target or above it. If solver
+#   settings or the objective change, this should be checked again. If it is
+#   set to None, turning the hold on raises an error.
+AA_TARGET_HOLD_REL_TOL = 0.
+AA_TARGET_HOLD_ABS_COUNTS = 1
+# Amino acids left out of the hold. GLT is left out for now because it is short
+# on nearly every step in acetate, so holding it would make it hard to tell
+# which changes came from GLT. AA_TARGET_MAX_FOLD already limits its target.
+# TODO (mia): test holding GLT as a separate run
+AA_TARGET_HOLD_EXCLUDED = {'GLT[c]'}
+
 # A valid FBA solution never consumes more of a metabolite than is present, so
 # counts below zero after the update come only from solver tolerances and are
 # clipped. A pool overdrawn by more than OVERDRAW_WARNING_FRACTION of its own
@@ -297,6 +334,74 @@ GAM_ON_DRY_MASS = True
 
 class InvalidFBASolutionError(Exception):
 	pass
+
+
+def aa_target_shortfalls(targets, final_counts, rel_tol, abs_counts,
+		excluded=frozenset()):
+	"""
+	Finds which amino acid pools fell short of their targets in an FBA step.
+
+	Args:
+		targets (dict {AA name (str): target (float, counts)}): targets used
+			in the step
+		final_counts (dict {AA name (str): count (int)}): counts after the
+			FBA update in the same step
+		rel_tol (float): fraction of the target a pool may fall below it
+			and still count as met
+		abs_counts (float): counts a pool may fall below its target, after
+			rel_tol, and still count as met
+		excluded (set of str): amino acids never marked short
+
+	Returns:
+		dict {AA name (str): bool}: True for each amino acid whose final count
+		is below target x (1 - rel_tol) - abs_counts. Amino acids missing
+		from final_counts or in excluded are left out.
+	"""
+
+	short = {}
+	for aa, target in targets.items():
+		if aa in excluded or aa not in final_counts:
+			continue
+		short[aa] = bool(final_counts[aa] < target * (1 - rel_tol) - abs_counts)
+	return short
+
+
+def check_aa_target_hold_settings(hold=None, rel_tol=None):
+	"""
+	Raises an error if AA_TARGET_HOLD is on without AA_TARGET_HOLD_REL_TOL.
+
+	Args:
+		hold (bool or None): hold setting to check, AA_TARGET_HOLD if None
+		rel_tol (float or None): tolerance to check, AA_TARGET_HOLD_REL_TOL if
+			hold is None
+	"""
+
+	if hold is None:
+		hold, rel_tol = AA_TARGET_HOLD, AA_TARGET_HOLD_REL_TOL
+	if hold and rel_tol is None:
+		raise ValueError('AA_TARGET_HOLD is on but AA_TARGET_HOLD_REL_TOL'
+			' is not set. Set it from replays of healthy cells (see its'
+			' comment).')
+
+
+def hold_target_increase(new_target, previous_target, short):
+	"""
+	Keeps a target from rising while its pool is short. Decreases still
+	apply.
+
+	Args:
+		new_target (float): target after this step's update
+		previous_target (float): target before this step's update
+		short (bool): True if the pool fell short of its target in the last
+			FBA step
+
+	Returns:
+		float: the target to use
+	"""
+
+	if short and new_target > previous_target:
+		return previous_target
+	return new_target
 
 
 def load_enzyme_capacity_groups(path=ENZYME_CAPACITY_GROUPS_FILE):
@@ -653,9 +758,16 @@ class Metabolism(wholecell.processes.process.Process):
 		self.aa_targets = {}
 		self.aa_targets_not_updated = {'L-SELENOCYSTEINE[c]'}
 		self.aa_names = sim_data.molecule_groups.amino_acids
+		# Pools that fell short of their targets in the last FBA step, used
+		# by AA_TARGET_HOLD:
+		self.aa_target_short = {}
+		check_aa_target_hold_settings()
 
 		# Construct views
 		self.metabolites = self.bulkMoleculesView(self.model.metaboliteNamesFromNutrients)
+		metabolite_idx = {m: i for i, m in enumerate(self.model.metaboliteNamesFromNutrients)}
+		self.aa_metabolite_idx = {aa: metabolite_idx[aa] for aa in self.aa_names
+			if aa in metabolite_idx}
 		self.catalysts = self.bulkMoleculesView(self.model.catalyst_ids)
 		self.kineticsEnzymes = self.bulkMoleculesView(self.model.kinetic_constraint_enzymes)
 		self.kineticsSubstrates = self.bulkMoleculesView(self.model.kinetic_constraint_substrates)
@@ -795,6 +907,10 @@ class Metabolism(wholecell.processes.process.Process):
 			), 0).astype(np.int64)
 		self.metabolites.countsIs(metabolite_counts_final)
 
+		## Record which amino acid pools fell short of the targets used in
+		## this step, for AA_TARGET_HOLD in the next step:
+		self.record_aa_target_shortfalls(metabolite_counts_final)
+
 		## Environmental changes
 		exchange_fluxes = CONC_UNITS * fba.getExternalExchangeFluxes()
 		converted_exchange_fluxes = (exchange_fluxes / coefficient).asNumber(GDCW_BASIS)
@@ -846,6 +962,34 @@ class Metabolism(wholecell.processes.process.Process):
 		self.writeToListener("EnzymeKinetics", "targetFluxesUpper", upper_targets / time_step_unitless)
 		self.writeToListener("EnzymeKinetics", "targetFluxesLower", lower_targets / time_step_unitless)
 		self.writeToListener("EnzymeKinetics", "targetAAConc", [self.aa_targets.get(id_, 0) for id_ in self.aa_names])
+
+	def record_aa_target_shortfalls(self, metabolite_counts_final):
+		"""
+		Records which amino acid pools fell short of the targets used in this
+		step, for AA_TARGET_HOLD in the next step. Does nothing when the hold
+		is off or tRNA charging is off (targets are not updated then).
+
+		Args:
+			metabolite_counts_final (np.ndarray[int]): counts after the FBA
+				update, in the order of metaboliteNamesFromNutrients
+		"""
+
+		if AA_TARGET_HOLD and self.use_trna_charging:
+			self.aa_target_short = aa_target_shortfalls(
+				self.aa_targets,
+				{aa: metabolite_counts_final[idx] for aa, idx in self.aa_metabolite_idx.items()},
+				AA_TARGET_HOLD_REL_TOL, AA_TARGET_HOLD_ABS_COUNTS,
+				AA_TARGET_HOLD_EXCLUDED)
+
+	def aa_target_is_held(self, aa):
+		"""
+		True if AA_TARGET_HOLD should keep this amino acid's target from rising
+		this step: its pool fell short in the last FBA step and it is not in
+		AA_TARGET_HOLD_EXCLUDED.
+		"""
+
+		return (aa not in AA_TARGET_HOLD_EXCLUDED
+			and self.aa_target_short.get(aa, False))
 
 	def update_amino_acid_targets(self, counts_to_molar, reference_conc=None):
 		"""
@@ -908,13 +1052,18 @@ class Metabolism(wholecell.processes.process.Process):
 		  52 min and 92 mM by 145 min in one cell) and SAM's target follows it.
 		  The FBA sends what Met it can make to SAM, and very little MetB is
 		  translated. Same pattern as the earlier pyrE/UTP deadlock.
-		  AA_TARGET_MAX_FOLD caps GLT only, but maybe it could be a temporary
-		  solution for this issue too.
+		  AA_TARGET_MAX_FOLD caps GLT only. AA_TARGET_HOLD (see top of file)
+		  is the first attempt at trying to stop this kind of windup for the
+		  other AAs by holding a target while its pool is short.
 		"""
 
 		count_diff = self._sim.processes['PolypeptideElongation'].aa_count_diff
 
 		if len(self.aa_targets):
+			# Targets before this step's update, so AA_TARGET_HOLD can undo
+			# increases for pools that fell short in the last FBA step
+			previous_targets = dict(self.aa_targets) if AA_TARGET_HOLD else {}
+
 			# Add amino acids released by protein degradation to the targets.
 			# The ParCa fits amino acid supply for dilution only and assumes
 			# degradation returns the rest of what translation uses. Without
@@ -930,6 +1079,9 @@ class Metabolism(wholecell.processes.process.Process):
 				if aa in self.aa_targets_not_updated:
 					continue
 				self.aa_targets[aa] += diff
+				if AA_TARGET_HOLD:
+					self.aa_targets[aa] = hold_target_increase(self.aa_targets[aa],
+						previous_targets[aa], self.aa_target_is_held(aa))
 				# TODO (Santiago): Improve targets update
 				if self.aa_targets[aa] < 0:
 					print(f'Warning: updated amino acid target for {aa} was negative - adjusted to be positive.')
@@ -940,6 +1092,15 @@ class Metabolism(wholecell.processes.process.Process):
 					max_counts = (AA_TARGET_MAX_FOLD[aa] * reference_conc[aa]
 						/ counts_to_molar.asNumber(CONC_UNITS))
 					self.aa_targets[aa] = min(self.aa_targets[aa], max_counts)
+
+			# Amino acids with no count_diff entry (for ex, an elongation
+			# model that returns none) were only moved by degradation release
+			# above, so the hold is applied to them here:
+			if AA_TARGET_HOLD:
+				for aa in previous_targets:
+					if aa not in count_diff:
+						self.aa_targets[aa] = hold_target_increase(self.aa_targets[aa],
+							previous_targets[aa], self.aa_target_is_held(aa))
 
 		# First time step of a simulation so set target to current counts to prevent
 		# concentration jumps between generations
