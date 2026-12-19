@@ -1604,7 +1604,7 @@ def getEndoRNaseCounts(sim_data, bulkContainer):
 	and some of the RNase LS monomer in CPLX0-7909, and neither of those is counted
 	as an endoRNase, so this slightly overestimates the sim's capacity (about
 	4% of total capacity on glucose, 6% in rich). See the comments in
-	reconstruction/ecoli/flat/endoRNases.tsv for more information this. 
+	reconstruction/ecoli/flat/endoRNases.tsv for more information on this.
 
 	Args:
 		sim_data (SimulationDataEcoli object): simulation data
