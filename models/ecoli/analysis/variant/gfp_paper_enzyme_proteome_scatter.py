@@ -7,7 +7,7 @@ enzymes highlighted.
 The same scatter as 1C (mass shares of all monomers, window means over
 surviving lineages, showcase design nearest SHOWCASE_PROTEOME_SHARE against
 the no-GFP control), with the subunits of every FBA catalyst highlighted as
-metabolic enzymes. This is the broad set; the kcat-bounded subset that 4B,
+metabolic enzymes. This is the broad set; the k_eff-bounded subset that 4B,
 4C and 4G follow is a part of it.
 
 The supporting claim: in the GFP-driven proteome shift, metabolic enzymes

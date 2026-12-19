@@ -28,7 +28,7 @@ from models.ecoli.sim.variants.new_gene_internal_shift import (NEW_GENE_EXPRESSI
 from models.ecoli.sim.variants.new_gene_trl_eff_sweep import (
 	TRL_EFF_VALUES as TRL_EFF_SWEEP_VALUES,
 	EXPRESSION_FACTOR as TRL_EFF_SWEEP_EXPRESSION_FACTOR,
-	KCAT_MULTIPLIERS as TRL_EFF_SWEEP_KCAT_MULTIPLIERS,
+	KEFF_MULTIPLIERS as TRL_EFF_SWEEP_KEFF_MULTIPLIERS,
 	NEW_GENE_INDUCTION_GEN as TRL_EFF_SWEEP_INDUCTION_GEN,
 	NEW_GENE_KNOCKOUT_GEN as TRL_EFF_SWEEP_KNOCKOUT_GEN,
 )
@@ -45,7 +45,7 @@ from models.ecoli.sim.variants.new_gene_trl_eff_v2_estimator_sweep import (
 	NEW_GENE_INDUCTION_GEN as TRL_EFF_V2_EST_INDUCTION_GEN,
 	NEW_GENE_KNOCKOUT_GEN as TRL_EFF_V2_EST_KNOCKOUT_GEN,
 )
-from models.ecoli.sim.variants.new_gene_trl_eff_v2_kcat_multiplier_sweep import (
+from models.ecoli.sim.variants.new_gene_trl_eff_v2_keff_multiplier_sweep import (
 	ESTIMATORS as TRL_EFF_V2_MULT_ESTIMATORS,
 	TRL_EFF_VALUES as TRL_EFF_V2_MULT_VALUES,
 	MULTIPLIERS as TRL_EFF_V2_MULT_MULTIPLIERS,
@@ -143,7 +143,7 @@ class RunSimulation(scriptBase.ScriptBase):
 			metadata.update(
 				expression_factor=TRL_EFF_SWEEP_EXPRESSION_FACTOR,
 				trl_eff_values=TRL_EFF_SWEEP_VALUES,
-				kcat_multipliers=TRL_EFF_SWEEP_KCAT_MULTIPLIERS,
+				keff_multipliers=TRL_EFF_SWEEP_KEFF_MULTIPLIERS,
 				new_gene_induction_gen=TRL_EFF_SWEEP_INDUCTION_GEN,
 				new_gene_knockout_gen=TRL_EFF_SWEEP_KNOCKOUT_GEN,)
 
@@ -164,7 +164,7 @@ class RunSimulation(scriptBase.ScriptBase):
 				new_gene_induction_gen=TRL_EFF_V2_EST_INDUCTION_GEN,
 				new_gene_knockout_gen=TRL_EFF_V2_EST_KNOCKOUT_GEN,)
 
-		if variant_type == 'new_gene_trl_eff_v2_kcat_multiplier_sweep':
+		if variant_type == 'new_gene_trl_eff_v2_keff_multiplier_sweep':
 			metadata.update(
 				expression_factor=TRL_EFF_V2_EST_EXPRESSION_FACTOR,
 				estimators=TRL_EFF_V2_MULT_ESTIMATORS,

@@ -1,11 +1,11 @@
 """
 Summary plot for the new_gene_trl_eff_v2_estimator_sweep variant comparing
-doubling-time impacts across three kcat regimes (gfp_only, gap, smoothed_max)
+doubling-time impacts across three k_eff regimes (gfp_only, gap, smoothed_max)
 as GFP translation efficiency is swept at a fixed expression factor and a fixed
-kcat multiplier of 1.0.  The metabolic stress comes from reduced enzyme counts
+k_eff multiplier of 1.0.  The metabolic stress comes from reduced enzyme counts
 as GFP competes for ribosomes.
 
-Adapted from kcat_v2_estimator_sweep_comparison.py.  Produces four panels:
+Adapted from keff_v2_estimator_sweep_comparison.py.  Produces four panels:
 
   1. Completion rate per variant (bar; colored by block, lighter shades for
      smaller translation efficiencies).

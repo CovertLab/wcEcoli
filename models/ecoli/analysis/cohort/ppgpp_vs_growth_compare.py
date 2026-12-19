@@ -10,7 +10,7 @@ growth to that run's wildtype (the lowest variant index, 0).  Plot ppGpp
 
 Reading it: at a MATCHED amount of slowdown (same x), the run whose points sit
 HIGHER in ppGpp has the more stringent / supply-limited slowdown.  Use to compare
-the wildtype kcat-tightening sweep (where metabolism binds) against the GFP
+the wildtype k_eff-tightening sweep (where metabolism binds) against the GFP
 trl-eff sweep (ribosome-limited): if the wildtype curve rises above the GFP curve
 as growth falls, that isolates "metabolic limitation" from "generic slowdown".
 
@@ -20,7 +20,7 @@ not the estimator / trl-eff layout.  Reads recorded listeners; no re-simulation.
 
 Usage:
 	python models/ecoli/analysis/cohort/ppgpp_vs_growth_compare.py \\
-		--run "wildtype kcat sweep=<run_dir_1>" \\
+		--run "wildtype k_eff sweep=<run_dir_1>" \\
 		--run "GFP trl-eff sweep=<run_dir_2>" \\
 		[--output_dir <dir>] [--window_gens 8]
 """

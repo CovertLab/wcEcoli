@@ -234,7 +234,7 @@ from models.ecoli.sim.variants.new_gene_internal_shift import (NEW_GENE_EXPRESSI
 from models.ecoli.sim.variants.new_gene_trl_eff_sweep import (
 	TRL_EFF_VALUES as TRL_EFF_SWEEP_VALUES,
 	EXPRESSION_FACTOR as TRL_EFF_SWEEP_EXPRESSION_FACTOR,
-	KCAT_MULTIPLIERS as TRL_EFF_SWEEP_KCAT_MULTIPLIERS,
+	KEFF_MULTIPLIERS as TRL_EFF_SWEEP_KEFF_MULTIPLIERS,
 	NEW_GENE_INDUCTION_GEN as TRL_EFF_SWEEP_INDUCTION_GEN,
 	NEW_GENE_KNOCKOUT_GEN as TRL_EFF_SWEEP_KNOCKOUT_GEN,
 )
@@ -251,7 +251,7 @@ from models.ecoli.sim.variants.new_gene_trl_eff_v2_estimator_sweep import (
 	NEW_GENE_INDUCTION_GEN as TRL_EFF_V2_EST_INDUCTION_GEN,
 	NEW_GENE_KNOCKOUT_GEN as TRL_EFF_V2_EST_KNOCKOUT_GEN,
 )
-from models.ecoli.sim.variants.new_gene_trl_eff_v2_kcat_multiplier_sweep import (
+from models.ecoli.sim.variants.new_gene_trl_eff_v2_keff_multiplier_sweep import (
 	ESTIMATORS as TRL_EFF_V2_MULT_ESTIMATORS,
 	TRL_EFF_VALUES as TRL_EFF_V2_MULT_VALUES,
 	MULTIPLIERS as TRL_EFF_V2_MULT_MULTIPLIERS,
@@ -519,9 +519,9 @@ class WorkflowBuilder:
 			}
 
 		if VARIANT in ('new_gene_internal_shift',
-				'new_gene_internal_shift_with_kcat'):
+				'new_gene_internal_shift_with_keff'):
 			# Record the values used in this variant for analysis scripts.
-			# The kcat variant lays out the same grid, so analyses decode
+			# The k_eff variant lays out the same grid, so analyses decode
 			# both from these lists.
 			self.metadata.update({
 				"new_gene_expression_factors": NEW_GENE_EXPRESSION_FACTORS,
@@ -534,7 +534,7 @@ class WorkflowBuilder:
 			self.metadata.update({
 				"expression_factor": TRL_EFF_SWEEP_EXPRESSION_FACTOR,
 				"trl_eff_values": TRL_EFF_SWEEP_VALUES,
-				"kcat_multipliers": TRL_EFF_SWEEP_KCAT_MULTIPLIERS,
+				"keff_multipliers": TRL_EFF_SWEEP_KEFF_MULTIPLIERS,
 				"new_gene_induction_gen": TRL_EFF_SWEEP_INDUCTION_GEN,
 				"new_gene_knockout_gen": TRL_EFF_SWEEP_KNOCKOUT_GEN,})
 
@@ -555,7 +555,7 @@ class WorkflowBuilder:
 				"new_gene_induction_gen": TRL_EFF_V2_EST_INDUCTION_GEN,
 				"new_gene_knockout_gen": TRL_EFF_V2_EST_KNOCKOUT_GEN,})
 
-		if VARIANT == 'new_gene_trl_eff_v2_kcat_multiplier_sweep':
+		if VARIANT == 'new_gene_trl_eff_v2_keff_multiplier_sweep':
 			self.metadata.update({
 				"expression_factor": TRL_EFF_V2_EST_EXPRESSION_FACTOR,
 				"estimators": TRL_EFF_V2_MULT_ESTIMATORS,

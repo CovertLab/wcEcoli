@@ -1,10 +1,10 @@
 """
-Test whether the kcat-saturated reactions identified in
+Test whether the k_eff-saturated reactions identified in
 `saturated_rxns_var22_vs_var23.csv` are causally responsible for the
-doubling-time slowdown observed in the 1.0x max kcat regime of
+doubling-time slowdown observed in the 1.0x max k_eff regime of
 `new_gene_trl_eff_sweep`.
 
-Constrains kcat for **only** a hand-picked subset of reactions (4 or 16) and
+Constrains k_eff for **only** a hand-picked subset of reactions (4 or 16) and
 leaves the rest unconstrained, alongside controls that constrain everything
 ("full") or nothing. By comparing matched gfp expression at four constraint
 scopes (none / full / 16-rxn / 4-rxn) we can isolate how much of the dt
@@ -12,15 +12,15 @@ phenotype the saturated subset alone reproduces.
 
 Layout (17 indices total):
 
-  0:        Control: no gfp, no kcat constraint
-  1-3:      gfp expression, no kcat constraint, trl_eff = 4.0/4.5/5.0
-  4-6:      gfp expression, full kcat constraint @ 1.0x, trl_eff = 4.0/4.5/5.0
-  7-9:      gfp expression, 4-rxn kcat constraint @ 1.0x, trl_eff = 4.0/4.5/5.0
-  10-12:    gfp expression, 16-rxn kcat constraint @ 1.0x, trl_eff = 4.0/4.5/5.0
-  13:       no gfp, 4-rxn kcat constraint @ 1.0x
-  14:       no gfp, 16-rxn kcat constraint @ 1.0x
-  15:       no gfp, 4-rxn kcat constraint @ 0.4x
-  16:       no gfp, 16-rxn kcat constraint @ 0.4x
+  0:        Control: no gfp, no k_eff constraint
+  1-3:      gfp expression, no k_eff constraint, trl_eff = 4.0/4.5/5.0
+  4-6:      gfp expression, full k_eff constraint @ 1.0x, trl_eff = 4.0/4.5/5.0
+  7-9:      gfp expression, 4-rxn k_eff constraint @ 1.0x, trl_eff = 4.0/4.5/5.0
+  10-12:    gfp expression, 16-rxn k_eff constraint @ 1.0x, trl_eff = 4.0/4.5/5.0
+  13:       no gfp, 4-rxn k_eff constraint @ 1.0x
+  14:       no gfp, 16-rxn k_eff constraint @ 1.0x
+  15:       no gfp, 4-rxn k_eff constraint @ 0.4x
+  16:       no gfp, 16-rxn k_eff constraint @ 0.4x
 
 Modifies:
 	sim_data.condition
@@ -37,9 +37,9 @@ Modifies (after shift, gfp variants only):
 	sim_data.process.translation.translation_efficiencies_by_monomer
 
 Modifies (constrained variants only):
-	sim_data.process.metabolism.kcat_estimate_quantile
-	sim_data.process.metabolism.kcat_estimate_multiplier
-	sim_data.process.metabolism.selected_kcat_estimates
+	sim_data.process.metabolism.keff_estimate_quantile
+	sim_data.process.metabolism.keff_estimate_multiplier
+	sim_data.process.metabolism.selected_keff_estimates
 """
 
 from models.ecoli.sim.variants.new_gene_internal_shift import (
@@ -118,7 +118,7 @@ def _condition_label(index):
 	else:
 		mult_str = f'{multiplier:.1f}x'
 		if rxn_set == 'full':
-			constraint = f'fullkcat_{mult_str}'
+			constraint = f'fullkeff_{mult_str}'
 		else:
 			constraint = f'{rxn_set}_{mult_str}'
 	if gfp:
@@ -159,34 +159,34 @@ def _induce(sim_data, variant_index):
 def new_gene_saturated_rxn_test(sim_data, index):
 	"""
 	Apply variant. Looks up the (gfp, rxn_set, multiplier, trl_eff) row from
-	VARIANTS, applies the kcat constraint (if any), and schedules the new gene
+	VARIANTS, applies the k_eff constraint (if any), and schedules the new gene
 	induction at NEW_GENE_INDUCTION_GEN.
 	"""
 	assert 0 <= index < N_VARIANTS, \
 		f"variant index {index} out of range [0, {N_VARIANTS})"
 	gfp, rxn_set, multiplier, _trl_eff = VARIANTS[index]
 
-	# Apply kcat constraint (if any) before media setup so the saved sim_data
+	# Apply k_eff constraint (if any) before media setup so the saved sim_data
 	# pickle reflects the constrained metabolism.
 	if rxn_set is not None:
-		assert 'max' in sim_data.process.metabolism.kcat_estimates, \
-			"sim_data.process.metabolism.kcat_estimates['max'] missing" \
+		assert 'max' in sim_data.process.metabolism.keff_estimates, \
+			"sim_data.process.metabolism.keff_estimates['max'] missing" \
 			" -- Parca must populate this"
 		metabolism = sim_data.process.metabolism
-		max_kcats = metabolism.kcat_estimates['max']
+		max_keffs = metabolism.keff_estimates['max']
 		if rxn_set == 'full':
 			selected = {
-				key: value * multiplier for key, value in max_kcats.items()
+				key: value * multiplier for key, value in max_keffs.items()
 			}
 		else:
 			keys = _rxn_set_keys(rxn_set)
-			missing = [k for k in keys if k not in max_kcats]
+			missing = [k for k in keys if k not in max_keffs]
 			assert not missing, (
-				f"keys missing from kcat_estimates['max']: {missing}")
-			selected = {key: max_kcats[key] * multiplier for key in keys}
-		metabolism.kcat_estimate_quantile = 'max'
-		metabolism.kcat_estimate_multiplier = multiplier
-		metabolism.selected_kcat_estimates = selected
+				f"keys missing from keff_estimates['max']: {missing}")
+			selected = {key: max_keffs[key] * multiplier for key in keys}
+		metabolism.keff_estimate_quantile = 'max'
+		metabolism.keff_estimate_multiplier = multiplier
+		metabolism.selected_keff_estimates = selected
 
 	# Always minimal media (condition index 0).
 	condition(sim_data, 0)

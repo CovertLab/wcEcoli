@@ -6,7 +6,7 @@ gap, smoothed_max).  Wildtype is drawn as a horizontal reference line in each
 panel.
 
 Sister plot to new_gene_trl_eff_v2_estimator_sweep_comparison.py (which shows
-the same data as bars).  This view compares the kcat estimators head-to-head
+the same data as bars).  This view compares the k_eff estimators head-to-head
 at matching translation efficiencies, where the metabolic stress comes from
 GFP ribosome competition (multiplier fixed at 1.0).
 
@@ -16,7 +16,7 @@ Produces two PDFs:
   * <name>_errorbars.pdf  -- 2 panels (doubling time, dry mass) with mean +/-
                             SD across seeds as error bars.
 
-Adapted from kcat_v2_estimator_sweep_lines.py.
+Adapted from keff_v2_estimator_sweep_lines.py.
 """
 
 import os

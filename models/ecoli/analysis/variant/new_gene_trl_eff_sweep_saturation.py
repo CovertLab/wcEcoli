@@ -1,9 +1,9 @@
 """
-Heatmap of kcat upper-bound saturation rates across
+Heatmap of k_eff upper-bound saturation rates across
 new_gene_trl_eff_sweep variants.
 
-Shows one subplot per kcat-constrained category (categories 1..3) stacked
-vertically. The no-kcat category (0) has no kcat bounds to saturate and is
+Shows one subplot per k_eff-constrained category (categories 1..3) stacked
+vertically. The no-k_eff category (0) has no k_eff bounds to saturate and is
 skipped. Within each subplot, rows are constrained reactions and columns are
 the variants in that category; cells show the fraction of timesteps where
 flux > SATURATION_THRESHOLD * bound, pooled over all seeds and the last 8
@@ -24,8 +24,9 @@ from models.ecoli.analysis import variantAnalysisPlot
 from models.ecoli.sim.variants.new_gene_trl_eff_sweep import (
 	TRL_EFF_VALUES,
 	EXPRESSION_FACTOR,
-	KCAT_MULTIPLIERS,
+	KEFF_MULTIPLIERS,
 	category_label,
+	category_slug,
 	is_control,
 	variant_to_category,
 )
@@ -40,7 +41,7 @@ SATURATION_THRESHOLD = 0.9
 
 
 def _variant_label(index):
-	"""Return a short human-readable label for a kcat variant index."""
+	"""Return a short human-readable label for a k_eff variant index."""
 	cat_idx, local_idx = variant_to_category(index)
 	cat = category_label(cat_idx)
 	if local_idx == 0:
@@ -109,11 +110,11 @@ def _compute_saturation_matrix(ap, variants, sim_data, rxn_to_pairs,
 
 			bounds = np.zeros_like(fluxes)
 			for ri, rxn_id in enumerate(constrained_rxn_ids):
-				for cat_idx, kcat in rxn_to_pairs[rxn_id]:
+				for cat_idx, keff in rxn_to_pairs[rxn_id]:
 					li = cat_idx_local[cat_idx]
 					conc = cat_counts[:, li] * counts_to_molar
 					bounds[:, ri] = np.maximum(
-						bounds[:, ri], kcat * conc)
+						bounds[:, ri], keff * conc)
 
 			for ri in range(n_rxns):
 				valid = (bounds[:, ri] > 0) & np.isfinite(fluxes[:, ri])
@@ -140,10 +141,10 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		n_total_gens = self.ap.n_generation
 		ignore_first_n_gens = max(n_total_gens - 8, 0)
 
-		# Group variants by kcat category (skip category 0 which has no kcat
+		# Group variants by k_eff category (skip category 0 which has no k_eff
 		# bounds to saturate).
 		constrained_cats = [
-			c for c, m in enumerate(KCAT_MULTIPLIERS) if m is not None]
+			c for c, m in enumerate(KEFF_MULTIPLIERS) if m is not None]
 		variants_by_cat = {c: [] for c in constrained_cats}
 		for vi in variant_indexes:
 			cat, _ = variant_to_category(vi)
@@ -153,11 +154,11 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		# Drop categories with no variants present in the sim output.
 		constrained_cats = [c for c in constrained_cats if variants_by_cat[c]]
 		if not constrained_cats:
-			print('Skipping: no kcat-constrained variants found.')
+			print('Skipping: no k_eff-constrained variants found.')
 			return
 
 		# ------------------------------------------------------------------ #
-		# Determine constrained reactions from the first available kcat      #
+		# Determine constrained reactions from the first available k_eff      #
 		# variant                                                            #
 		# ------------------------------------------------------------------ #
 		ref_variant = variants_by_cat[constrained_cats[0]][0]
@@ -166,8 +167,8 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			sim_data = pickle.load(f)
 
 		metabolism = sim_data.process.metabolism
-		if not hasattr(metabolism, 'selected_kcat_estimates'):
-			print('Skipping: sim_data does not have selected_kcat_estimates.')
+		if not hasattr(metabolism, 'selected_keff_estimates'):
+			print('Skipping: sim_data does not have selected_keff_estimates.')
 			return
 
 		ref_cells = self.ap.get_cells(
@@ -185,14 +186,14 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		cat_id_to_idx = {c: i for i, c in enumerate(listener_cat_ids)}
 
 		rxn_to_pairs = {}
-		for (rxn_id, cat_id), kcat in metabolism.selected_kcat_estimates.items():
+		for (rxn_id, cat_id), keff in metabolism.selected_keff_estimates.items():
 			if rxn_id not in rxn_id_to_idx or cat_id not in cat_id_to_idx:
 				continue
 			rxn_to_pairs.setdefault(rxn_id, []).append(
-				(cat_id_to_idx[cat_id], kcat))
+				(cat_id_to_idx[cat_id], keff))
 
 		if not rxn_to_pairs:
-			print('Skipping: no kcat-constrained reactions found in listener IDs.')
+			print('Skipping: no k_eff-constrained reactions found in listener IDs.')
 			return
 
 		constrained_rxn_ids = list(rxn_to_pairs.keys())
@@ -236,7 +237,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			# CSV per category
 			csv_path = os.path.join(
 				plotOutDir,
-				f'kcat_saturation_rates_{category_label(cat)}.csv')
+				f'keff_saturation_rates_{category_slug(cat)}.csv')
 			with open(csv_path, 'w', newline='', encoding='utf-8') as fh:
 				writer = csv.writer(fh)
 				header = ['reaction_id'] + [
@@ -279,7 +280,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 					np.isnan(sat)):
 				ax.text(
 					0.5, 0.5,
-					f'no kcat data for {category_label(cat)}',
+					f'no k_eff data for {category_label(cat)}',
 					ha='center', va='center', fontsize=14,
 					transform=ax.transAxes)
 				ax.set_xticks([])
@@ -309,7 +310,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			ax.set_ylabel(
 				'Reaction (sorted by mean saturation rate)', fontsize=10)
 			ax.set_title(
-				f'Kcat bound saturation rate -- {category_label(cat)}\n'
+				f'k_eff bound saturation rate -- {category_label(cat)}\n'
 				f'(last {min(8, n_total_gens)} gens; expression factor '
 				f'{EXPRESSION_FACTOR}; gray = no data)',
 				fontsize=11)

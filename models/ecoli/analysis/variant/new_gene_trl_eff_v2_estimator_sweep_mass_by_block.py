@@ -3,8 +3,8 @@ Mass categories resolved by block (gfp_only / gap / smoothed_max) for the
 new_gene_trl_eff_v2_estimator_sweep.
 
 Companion to ..._enzyme_mass.py, which showed mass categories for the gfp_only
-block only.  Here every mass quantity is compared across the three kcat regimes
-so we can see whether imposing the kcat bounds actually changes metabolism --
+block only.  Here every mass quantity is compared across the three k_eff regimes
+so we can see whether imposing the k_eff bounds actually changes metabolism --
 in particular the small-molecule (metabolite) mass -- even where growth does not
 differ.
 
@@ -18,7 +18,7 @@ Two PDFs (both averaged over the settled window, last 8 gens, all seeds):
   <name>_scenarios.pdf  -- one row per scenario (gfp_only/gap/smoothed_max),
                           columns = dry-mass category fractions, RNA
                           sub-fractions (rRNA/tRNA/mRNA), and bound-vs-demand
-                          (catalyst conc = the kcat ceiling, and reaction flux,
+                          (catalyst conc = the k_eff ceiling, and reaction flux,
                           each normalized to wildtype).
 
 Reuses the verified read + pair-mapping helpers from ..._enzyme_mass.py.  Reads

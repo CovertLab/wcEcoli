@@ -7,9 +7,9 @@ acids, relative to no GFP.
 One point per design against GFP share, window means over surviving
 lineages, hollow where at least FAILED_LINEAGE_COUNT lineages failed; the no-GFP
 control sits at 1:
-	enzyme supply capacity   median over the kcat-bounded enzymes of
+	enzyme supply capacity   median over the k_eff-bounded enzymes of
 	                         concentration over the control's (as 4B, 4C);
-	                         a kcat bound scales with concentration, so this
+	                         a k_eff bound scales with concentration, so this
 	                         is how much the ceiling on supply falls
 	translational demand     amino acids built into protein per second per
 	                         fL (active ribosomes x elongation rate / cell
@@ -77,7 +77,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),
 			script=__file__, batch=inputDir, sim_data_path=simDataFile,
 			n=len(variants),
-			notes='%d kcat-bounded enzymes. Per design (variant: GFP share,'
+			notes='%d k_eff-bounded enzymes. Per design (variant: GFP share,'
 				' supply, demand): %s.' % (len(enzymes), ', '.join(
 				'%d: %.3f, %.3f, %.3f' % (v, s, sp, d) for v, s, sp, d in
 				zip(variants, designs['gfp_proteome_share'], supply[1:],

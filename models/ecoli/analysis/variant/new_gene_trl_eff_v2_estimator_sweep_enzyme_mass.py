@@ -3,9 +3,9 @@ Enzyme-reduction and mass-category evidence for the
 new_gene_trl_eff_v2_estimator_sweep.
 
 This complements the growth_limitation analysis (which covers ribosome/RNAP
-machinery and supply signals).  Here we confirm the premise of the kcat
+machinery and supply signals).  Here we confirm the premise of the k_eff
 experiment -- that GFP ribosome competition reduces metabolic catalyst levels --
-and show to what extent that should tighten the kcat bounds (bound = kcat*[E],
+and show to what extent that should tighten the k_eff bounds (bound = k_eff*[E],
 so the ceiling scales directly with catalyst concentration).
 
 Across the trl-eff gradient, averaged over the settled window (last 8 gens, all
@@ -16,13 +16,13 @@ seeds), it plots (2x3):
   3 mean metabolic-catalyst concentration, normalized to wildtype, per block
       -> the direct "enzymes are reduced" / "bound is reduced" curve
   4 mean metabolic-catalyst concentration (absolute), per block
-  5 mean reaction flux of the kcat-constrained pairs, per block -> demand
+  5 mean reaction flux of the k_eff-constrained pairs, per block -> demand
   6 normalized catalyst conc vs normalized flux overlaid (gfp_only) -> if they
       fall in parallel, the bound (proportional to [E]) tracks demand and
       saturation stays ~constant (bounds do not trigger harder under stress)
 
 Catalyst concentration uses the same (reaction, catalyst) pairs and
-conc = catalyst_counts * countsToMolar that define the v2 kcat bounds, so it is
+conc = catalyst_counts * countsToMolar that define the v2 k_eff bounds, so it is
 exactly the [E] that sets each bound.  Reads only recorded listeners -- no
 re-simulation.
 """
@@ -42,7 +42,7 @@ from models.ecoli.sim.variants.new_gene_trl_eff_v2_estimator_sweep import (
 	is_wildtype,
 	variant_to_block,
 )
-from models.ecoli.analysis.cohort.kcat_estimates_v2_with_estimators import (
+from models.ecoli.analysis.cohort.keff_estimates_v2_with_estimators import (
 	_read_csv_ids,
 	below_line_essential_monomer_ids_filepath,
 	below_line_essential_complex_ids_filepath,
@@ -87,7 +87,7 @@ def _col(cells, table, column):
 
 def _build_pair_indices(sim_data, example_cell):
 	"""Map the below-line-essential (reaction, catalyst) pairs to FBAResults
-	column indices -- the same pairs the v2 kcat bounds constrain."""
+	column indices -- the same pairs the v2 k_eff bounds constrain."""
 	essential = set(
 		_read_csv_ids(below_line_essential_monomer_ids_filepath)
 		+ _read_csv_ids(below_line_essential_complex_ids_filepath))
@@ -164,7 +164,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 					frac[key][vi] = np.nan
 
 			# Catalyst concentration = catalyst_counts * countsToMolar -- the
-			# [E] that sets each kcat bound.
+			# [E] that sets each k_eff bound.
 			conc[vi] = np.nan
 			flux[vi] = np.nan
 			if len(cat_indexes) > 0:
@@ -233,13 +233,13 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			'fraction of dry mass')
 		_by_block(axes[0, 2], conc_norm,
 			'Metabolic catalyst conc / wildtype\n'
-			'(= kcat-bound ceiling / wildtype)', 'fraction of wildtype')
+			'(= k_eff-bound ceiling / wildtype)', 'fraction of wildtype')
 
 		_by_block(axes[1, 0], conc,
 			'Mean metabolic catalyst conc (absolute)',
 			'conc (counts x countsToMolar)')
 		_by_block(axes[1, 1], flux,
-			'Mean flux of kcat-constrained reactions',
+			'Mean flux of k_eff-constrained reactions',
 			'flux (mmol/g/h)')
 
 		# Panel 6: normalized conc vs flux (gfp_only) -- parallel => bound
@@ -259,7 +259,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 
 		fig.suptitle(
 			'new_gene_trl_eff_v2_estimator_sweep: GFP reduces metabolic '
-			'enzyme levels (and the kcat ceiling) -- but demand falls with it\n'
+			'enzyme levels (and the k_eff ceiling) -- but demand falls with it\n'
 			f'(averaged over gens {ignore_first_n_gens}-{n_total_gens - 1}, '
 			'all seeds)',
 			fontsize=13)

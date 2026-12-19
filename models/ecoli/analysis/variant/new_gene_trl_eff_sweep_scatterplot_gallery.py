@@ -1,18 +1,18 @@
 """
 Scatterplot gallery for the new_gene_trl_eff_sweep variant comparing cell
-properties across four kcat-constraint categories at matching translation
+properties across four k_eff-constraint categories at matching translation
 efficiencies.
 
 Reads CSVs produced by new_gene_counts_save_dt, save_omes, and
-save_transcriptome. Points are colored by kcat category (blue = no_kcat,
+save_transcriptome. Points are colored by k_eff category (blue = no_keff,
 red = 1.0x, orange = 0.8x, purple = 0.6x) and shaped by control status
 (triangle = control/knockout, circle = expression variant).
 
 Variant index layout (48 indices total, 4 categories x 12 variants each):
-  Category 0 (no_kcat, 0-11):    0 = control,  1-11 = expression variants
-  Category 1 (kcat_1.0x, 12-23): 12 = control, 13-23 = expression variants
-  Category 2 (kcat_0.8x, 24-35): 24 = control, 25-35 = expression variants
-  Category 3 (kcat_0.6x, 36-47): 36 = control, 37-47 = expression variants
+  Category 0 (no_keff, 0-11):    0 = control,  1-11 = expression variants
+  Category 1 (keff_1.0x, 12-23): 12 = control, 13-23 = expression variants
+  Category 2 (keff_0.8x, 24-35): 24 = control, 25-35 = expression variants
+  Category 3 (keff_0.6x, 36-47): 36 = control, 37-47 = expression variants
 """
 
 import os
@@ -25,7 +25,7 @@ import seaborn as sns
 
 from models.ecoli.analysis import variantAnalysisPlot
 from models.ecoli.sim.variants.new_gene_trl_eff_sweep import (
-	KCAT_MULTIPLIERS,
+	KEFF_MULTIPLIERS,
 	category_label,
 	is_control,
 	variant_to_category,
@@ -39,7 +39,7 @@ POSTER_RED = (202/255, 0/255, 32/255)
 
 # Canonical category visual encoding (shared across all trl_eff_sweep scripts)
 CATEGORY_COLORS = {
-	0: (27/255, 132/255, 198/255),   # no_kcat -- blue (matches POSTER_BLUE)
+	0: (27/255, 132/255, 198/255),   # no_keff -- blue (matches POSTER_BLUE)
 	1: (202/255,   0/255,  32/255),  # 1.0x    -- red (matches POSTER_RED)
 	2: (230/255, 120/255,  25/255),  # 0.8x    -- orange
 	3: (120/255,  60/255, 155/255),  # 0.6x    -- purple
@@ -89,7 +89,7 @@ def _group_masks(variant_indices):
 		ctrl_arr[i] = is_control(int(v))
 
 	masks = {}
-	for cat_idx in range(len(KCAT_MULTIPLIERS)):
+	for cat_idx in range(len(KEFF_MULTIPLIERS)):
 		masks[_group_key(cat_idx, False)] = (cat_arr == cat_idx) & ~ctrl_arr
 		masks[_group_key(cat_idx, True)] = (cat_arr == cat_idx) & ctrl_arr
 	return masks
@@ -97,7 +97,7 @@ def _group_masks(variant_indices):
 
 def _group_style(label):
 	"""Return (color, marker) for a group label."""
-	for cat_idx in range(len(KCAT_MULTIPLIERS)):
+	for cat_idx in range(len(KEFF_MULTIPLIERS)):
 		if label == _group_key(cat_idx, False):
 			return CATEGORY_COLORS[cat_idx], EXPRESSION_MARKER
 		if label == _group_key(cat_idx, True):
@@ -108,7 +108,7 @@ def _group_style(label):
 def _add_legend(ax):
 	"""Add a legend with one entry per category x (expression, control)."""
 	handles = []
-	for cat_idx in range(len(KCAT_MULTIPLIERS)):
+	for cat_idx in range(len(KEFF_MULTIPLIERS)):
 		for is_ctrl in (False, True):
 			label = _group_key(cat_idx, is_ctrl)
 			color, marker = _group_style(label)
@@ -122,7 +122,7 @@ def _add_legend(ax):
 
 def make_scatterplot(dt_data, variant_indices, x_col, y_col, output_folder,
 					 output_to_label_dict):
-	"""Single x vs y scatterplot with kcat/control visual encoding."""
+	"""Single x vs y scatterplot with k_eff/control visual encoding."""
 	fig, ax = plt.subplots(figsize=(8, 8))
 	x_data = dt_data[x_col].values
 	y_data = dt_data[y_col].values
@@ -171,7 +171,7 @@ def make_scatterplot_multi_y(dt_data, variant_indices, x_col, y_cols,
 							 y_axis_label, output_folder,
 							 output_to_label_dict):
 	"""Overlay multiple y-series, each with its own color, but all points
-	still use kcat/control marker shapes."""
+	still use k_eff/control marker shapes."""
 	fig, ax = plt.subplots(figsize=(8, 8))
 	x_data = dt_data[x_col].values
 	masks = _group_masks(variant_indices)

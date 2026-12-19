@@ -56,7 +56,7 @@ exit 1
 #    models/ecoli/sim/variants/new_gene_internal_shift.py.
 
 ## 3. W wildtype -- match 20260302.164308__wildtype_minimal_media exactly
-#    (~773 cells). Do NOT enlarge: the kcat estimator is a maximum, so more
+#    (~773 cells). Do NOT enlarge: the k_eff estimator is a maximum, so more
 #    cells raise the estimates without improving them. See the plan.
 
 ## 4. B2 focus -- 4 designs x 60 seeds x 24 gens = 5,760, using
@@ -67,4 +67,4 @@ exit 1
 
 ## 6. M1 -- wildtype with forced perceived-enzyme reduction.
 
-## 7. M2 -- GFP with and without kcat constraints, and with forced reduction.
+## 7. M2 -- GFP with and without k_eff constraints, and with forced reduction.

@@ -81,8 +81,8 @@ Submission order, and why each is where it is:
 3. `W` wildtype - independent, and fills the slot while B1 is analysed
 4. `B2` focus - needs the design chosen from B1
 5. `B1deep` - needs the subset chosen from B1
-6. `M1` - needs the kcat table from W
-7. `M2` - needs the kcat table and the below-the-line set from B2
+6. `M1` - needs the k_eff table from W
+7. `M2` - needs the k_eff table and the below-the-line set from B2
 
 Record each batch in `batches.tsv` as it is submitted and again when it
 finishes, including the resolved CPU generation. That file is also the

@@ -1,17 +1,17 @@
 """
 Amino-acid supply / demand / concentration / per-AA charging diagnosis for the
-new_gene_trl_eff_v2_estimator_sweep (GFP burden across kcat regimes).
+new_gene_trl_eff_v2_estimator_sweep (GFP burden across k_eff regimes).
 
 This is the listener-level companion to ..._growth_limitation.py.  It opens up the
-GrowthLimits listener to ask, AA by AA, whether GFP expression (or the kcat bound)
+GrowthLimits listener to ask, AA by AA, whether GFP expression (or the k_eff bound)
 ever leaves translation short of amino acids -- the only route by which metabolism
 could feed back on growth through the ppGpp / stringent controller.
 
 The supply-limited signature is: AA supply falling below demand (aasUsed), free AA
 pools depleting, charged-tRNA fraction dropping, and ppGpp rising.  In the GFP
 sweep we expect this NOT to happen (supply tracks the reduced demand, charging and
-ppGpp stay ~flat, the three kcat blocks overlap) -- the positive contrast is the
-wildtype kcat-tightening sweep (kcat_v2_estimator_sweep_aa_supply_demand.py), which
+ppGpp stay ~flat, the three k_eff blocks overlap) -- the positive contrast is the
+wildtype k_eff-tightening sweep (keff_v2_estimator_sweep_aa_supply_demand.py), which
 reuses this same machinery.
 
 All quantities come from GrowthLimits (per-AA columns labelled by aaIds):
@@ -61,7 +61,7 @@ WT_COLOR = '#222222'
 # Sweep-agnostic plot layout shared by both the GFP and wildtype AA analyses.
 #   groups      -- list of (label, color), one per line/heatmap series.
 #   assign      -- {variant_index: (group_idx, x_idx)} for non-wildtype variants.
-#   x_values    -- swept-parameter values (trl-eff or kcat multiplier).
+#   x_values    -- swept-parameter values (trl-eff or k_eff multiplier).
 #   xlabel      -- x-axis label.
 #   invert_x    -- reverse the x-axis on line plots (tighter bound to the right).
 #   wt          -- wildtype variant index (or None).

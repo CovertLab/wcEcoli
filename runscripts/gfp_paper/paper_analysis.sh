@@ -20,9 +20,9 @@ set -euo pipefail
 #       panels that do not apply to the batch (for example 4E on a GFP
 #       batch) print why and skip
 #   paper_analysis.sh fig4f <batch_dir> [<batch_dir> ...]
-#       4F, GFP with and without a kcat bound, across one or more batches
-#   paper_analysis.sh fig4h <kcat_batch_dir> <gfp_batch_dir>
-#       4H, ppGpp vs growth, kcat tightening (M1) vs GFP (B1)
+#       4F, GFP with and without a k_eff bound, across one or more batches
+#   paper_analysis.sh fig4h <keff_batch_dir> <gfp_batch_dir>
+#       4H, ppGpp vs growth, k_eff tightening (M1) vs GFP (B1)
 #
 # Run from the repository root with PYTHONPATH set to it. The first panel on
 # a batch builds the shared cache in <batch>/plotOut/paper_figures/_cache/;
@@ -60,13 +60,13 @@ case "${MODE}" in
 				|| echo "multigen failed: variant $1 seed $2"' "${BATCH}"
 		;;
 	fig4f)
-		python runscripts/gfp_paper/gfp_paper_gfp_kcat_constraints.py "$@" \
+		python runscripts/gfp_paper/gfp_paper_gfp_keff_constraints.py "$@" \
 			--cpus "${CPUS:-24}"
 		;;
 	fig4h)
 		[ $# -eq 2 ] || usage
-		python runscripts/gfp_paper/gfp_paper_ppgpp_vs_growth_kcat_tightening_vs_gfp.py \
-			--kcat-batch "$1" --gfp-batch "$2" --cpus "${CPUS:-24}"
+		python runscripts/gfp_paper/gfp_paper_ppgpp_vs_growth_keff_tightening_vs_gfp.py \
+			--keff-batch "$1" --gfp-batch "$2" --cpus "${CPUS:-24}"
 		;;
 	*)
 		usage

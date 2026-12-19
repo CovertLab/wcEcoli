@@ -1,5 +1,5 @@
 """
-How much each kcat-bounded enzyme's concentration changes with GFP.
+How much each k_eff-bounded enzyme's concentration changes with GFP.
 
 # Figure 4B
 
@@ -7,8 +7,8 @@ Histogram over enzymes of concentration with GFP over without (showcase
 design nearest SHOWCASE_PROTEOME_SHARE against the no-GFP control). An
 enzyme's concentration is its window-mean catalyst count (FBAResults
 catalyst_counts) over window-mean cell volume, averaged over surviving
-lineages. Enzymes are the catalysts with a kcat estimate under
-KCAT_ESTIMATOR, the ones a kcat bound can act on; the same set as 4C and 4G.
+lineages. Enzymes are the catalysts with a k_eff estimate under
+KEFF_ESTIMATOR, the ones a k_eff bound can act on; the same set as 4C and 4G.
 Bins of BIN_WIDTH from BIN_RANGE, with values outside clipped into the end
 bins. Dashed line: no change; solid line: the median.
 
@@ -70,10 +70,10 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),
 			script=__file__, batch=inputDir, sim_data_path=simDataFile,
 			n=int(values.size),
-			notes='Showcase = variant %d. %d kcat-bounded enzymes (estimator'
+			notes='Showcase = variant %d. %d k_eff-bounded enzymes (estimator'
 				' %s) present without GFP; median ratio %.4f; %d below and %d'
 				' above the plotted range, clipped into the end bins.'
-				% (design, values.size, C.KCAT_ESTIMATOR, median,
+				% (design, values.size, C.KEFF_ESTIMATOR, median,
 				int((values < BIN_RANGE[0]).sum()),
 				int((values > BIN_RANGE[1]).sum())),
 			**data.provenance([gfp_paper_data.CONTROL_VARIANT, design]))

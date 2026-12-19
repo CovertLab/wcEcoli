@@ -6,7 +6,7 @@ relative to no GFP.
 
 One point per design (window means over surviving lineages), hollow where
 at least FAILED_LINEAGE_COUNT lineages failed:
-	enzyme concentration      median over the kcat-bounded enzymes (as 4B)
+	enzyme concentration      median over the k_eff-bounded enzymes (as 4B)
 	                          of the design's concentration over the no-GFP
 	                          control's
 	flux per unit growth      median over base reactions of the design's
@@ -89,10 +89,10 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		style.save_panel(fig, plotOutDir, style.panel_name(__file__),
 			script=__file__, batch=inputDir, sim_data_path=simDataFile,
 			n=len(variants),
-			notes='%d kcat-bounded enzymes (estimator %s); reactions per'
+			notes='%d k_eff-bounded enzymes (estimator %s); reactions per'
 				' design passing the flux filter: %d-%d. Per design (variant:'
 				' enzyme ratio, flux per growth): %s. Omitted (no survivors):'
-				' %s.' % (len(enzymes), C.KCAT_ESTIMATOR, min(n_reactions)
+				' %s.' % (len(enzymes), C.KEFF_ESTIMATOR, min(n_reactions)
 				if n_reactions else 0, max(n_reactions) if n_reactions
 				else 0, ', '.join('%d: %.3f, %.3f' % (v, e, f) for v, e, f
 				in zip(variants, enzyme_ratio, flux_per_growth)),

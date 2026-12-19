@@ -286,20 +286,20 @@ def design_of(batch_dir: str, metadata: dict, variant: int
 		only when no description was recorded; when the two disagree (the
 		list was edited for a later batch) the recorded design wins, with a
 		warning.
-	- new_gene_internal_shift_with_kcat: a GFP design list crossed with
-		kcat settings, decoded through that variant's own index layout.
+	- new_gene_internal_shift_with_keff: a GFP design list crossed with
+		k_eff settings, decoded through that variant's own index layout.
 	"""
 	design_index = variant % 1000
 	if design_index == CONTROL_VARIANT:
 		return 0.0, 0.0
 	name = metadata.get('variant', '')
-	if name == 'new_gene_internal_shift_with_kcat':
-		# M2 is a GFP design list crossed with kcat settings, not a
-		# factorial, so decode through the variant's own layout. The kcat
+	if name == 'new_gene_internal_shift_with_keff':
+		# M2 is a GFP design list crossed with k_eff settings, not a
+		# factorial, so decode through the variant's own layout. The k_eff
 		# half of the index does not affect the design.
-		from models.ecoli.sim.variants.new_gene_internal_shift_with_kcat \
+		from models.ecoli.sim.variants.new_gene_internal_shift_with_keff \
 			import GFP_DESIGNS, decode
-		gfp_index, _kcat_index = decode(design_index)
+		gfp_index, _keff_index = decode(design_index)
 		expression, trl_eff = GFP_DESIGNS[gfp_index]
 		return float(expression), float(trl_eff)
 
@@ -326,7 +326,7 @@ def design_of(batch_dir: str, metadata: dict, variant: int
 	efficiencies = metadata.get('new_gene_translation_efficiency_values')
 	if (factors is None or efficiencies is None) and not name.startswith(
 			'new_gene'):
-		# A batch without new gene designs (wildtype, kcat scans): every
+		# A batch without new gene designs (wildtype, k_eff scans): every
 		# variant is a no-GFP condition.
 		return 0.0, 0.0
 	if factors is None or efficiencies is None:
@@ -1651,25 +1651,25 @@ def _base_fluxes(path, cell_density_g_per_L):
 	return np.nanmean(per_dry[1:], axis=0), list(ids)
 
 
-def kcat_enzymes(sim_data, estimator: str = C.KCAT_ESTIMATOR) -> List[str]:
+def keff_enzymes(sim_data, estimator: str = C.KEFF_ESTIMATOR) -> List[str]:
 	"""
-	Catalysts with a kcat estimate under `estimator`, the enzymes a kcat
+	Catalysts with a k_eff estimate under `estimator`, the enzymes a k_eff
 	bound can act on. Read from sim_data, or from the flat file for sim_data
-	built before kcat estimates existed.
+	built before k_eff estimates existed.
 	"""
 	metabolism = sim_data.process.metabolism
-	estimates = getattr(metabolism, 'kcat_estimates', {}).get(estimator)
+	estimates = getattr(metabolism, 'keff_estimates', {}).get(estimator)
 	if estimates is None:
 		import csv
 		from wholecell.utils import filepath
 		path = os.path.join(filepath.ROOT_PATH, 'reconstruction', 'ecoli',
-			'flat', 'kcat_estimates', 'kcat_estimates_%s.tsv' % estimator)
+			'flat', 'keff_estimates', 'keff_estimates_%s.tsv' % estimator)
 		with open(path) as f:
 			rows = csv.DictReader((line for line in f
 				if not line.startswith('#')), delimiter='\t')
 			estimates = {(r['reaction_id'], r['catalyst_id']): float(
-				r['kcat_estimate']) for r in rows
-				if float(r['kcat_estimate']) >= 1.0}
+				r['keff_estimate']) for r in rows
+				if float(r['keff_estimate']) >= 1.0}
 	return sorted({catalyst for _, catalyst in estimates})
 
 
@@ -1704,18 +1704,18 @@ def catalyst_concentrations(data: 'PaperData', variants: Sequence[int],
 	return out
 
 
-def kcat_conditions(batch_dir: str, variants: Sequence[int],
+def keff_conditions(batch_dir: str, variants: Sequence[int],
 		plot_out_dir: str) -> pd.DataFrame:
 	"""
-	Whether each variant ran with a kcat bound, and which, read from the
+	Whether each variant ran with a k_eff bound, and which, read from the
 	variant's own modified sim_data rather than its index, so the panels do
 	not depend on how a variant file lays out its indices.
 
 	Returns:
 		columns variant, bound (bool), estimator, multiplier (NaN when
-		unbound), n_bounds. Cached as kcat_conditions.csv.
+		unbound), n_bounds. Cached as keff_conditions.csv.
 	"""
-	cache = os.path.join(plot_out_dir, CACHE_SUBDIR, 'kcat_conditions.csv')
+	cache = os.path.join(plot_out_dir, CACHE_SUBDIR, 'keff_conditions.csv')
 	if os.path.exists(cache) and not os.environ.get(REBUILD_ENV):
 		cached = pd.read_csv(cache)
 		if set(variants) <= set(cached['variant']):
@@ -1730,12 +1730,17 @@ def kcat_conditions(batch_dir: str, variants: Sequence[int],
 		if paths:
 			with open(paths[0], 'rb') as f:
 				metabolism = pickle.load(f).process.metabolism
-			selected = getattr(metabolism, 'selected_kcat_estimates', None)
+			if hasattr(metabolism, 'selected_kcat_estimates'):
+				raise RuntimeError(
+					'%s holds pre-rename sim_data (selected_kcat_estimates).'
+					' Treating it as unbounded would silently plot the wrong'
+					' arm, so re-run the ParCa for this batch.' % paths[0])
+			selected = getattr(metabolism, 'selected_keff_estimates', None)
 			if selected:
 				row.update(bound=True, n_bounds=len(selected),
-					estimator=getattr(metabolism, 'kcat_estimate_quantile',
+					estimator=getattr(metabolism, 'keff_estimate_quantile',
 					None), multiplier=float(getattr(metabolism,
-					'kcat_estimate_multiplier', np.nan)))
+					'keff_estimate_multiplier', np.nan)))
 		rows.append(row)
 	frame = pd.DataFrame(rows)
 	os.makedirs(os.path.dirname(cache), exist_ok=True)
@@ -1749,14 +1754,14 @@ def enzyme_concentration_ratios(data: 'PaperData', sim_data,
 		variants: Sequence[int], plot_out_dir: str, cpus: int = 1,
 		baseline: int = CONTROL_VARIANT) -> Tuple[pd.DataFrame, List[str]]:
 	"""
-	Concentration of each kcat-bounded enzyme in each variant over the
+	Concentration of each k_eff-bounded enzyme in each variant over the
 	baseline, using design means over surviving lineages.
 
 	Returns:
 		(DataFrame indexed by catalyst id with one ratio column per variant,
 		the catalyst ids used). Enzymes absent from the baseline are dropped.
 	"""
-	enzymes = set(kcat_enzymes(sim_data))
+	enzymes = set(keff_enzymes(sim_data))
 	profiles = catalyst_concentrations(data, sorted(set(variants)
 		| {baseline}), plot_out_dir, cpus)
 	ids = profiles[baseline].ids

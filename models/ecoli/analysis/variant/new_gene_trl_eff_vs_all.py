@@ -8,7 +8,7 @@ x encoding:
   - controls:            x = -0.5 (a sentinel placement)
 
 Visual encoding (shared with the other trl_eff_sweep scripts):
-  - Color -> kcat category (CATEGORY_COLORS[cat_idx])
+  - Color -> k_eff category (CATEGORY_COLORS[cat_idx])
   - Marker -> EXPRESSION_MARKER for expression variants, CONTROL_MARKER for
     controls.
 
@@ -30,7 +30,7 @@ import pandas as pd
 from models.ecoli.analysis import variantAnalysisPlot
 from models.ecoli.sim.variants.new_gene_trl_eff_sweep import (
 	TRL_EFF_VALUES,
-	KCAT_MULTIPLIERS,
+	KEFF_MULTIPLIERS,
 	category_label,
 	is_control,
 	variant_to_category,
@@ -41,7 +41,7 @@ CONTROL_X = -0.5
 
 # Canonical category visual encoding
 CATEGORY_COLORS = {
-	0: (27/255, 132/255, 198/255),   # no_kcat -- blue
+	0: (27/255, 132/255, 198/255),   # no_keff -- blue
 	1: (202/255,   0/255,  32/255),  # 1.0x    -- red
 	2: (230/255, 120/255,  25/255),  # 0.8x    -- orange
 	3: (120/255,  60/255, 155/255),  # 0.6x    -- purple
@@ -130,7 +130,7 @@ def _group_masks(df):
 	cats = df['cat_idx'].astype(int).values
 	ctrls = df['is_ctrl'].astype(bool).values
 	masks = {}
-	for cat_idx in range(len(KCAT_MULTIPLIERS)):
+	for cat_idx in range(len(KEFF_MULTIPLIERS)):
 		masks[_group_key(cat_idx, False)] = (cats == cat_idx) & ~ctrls
 		masks[_group_key(cat_idx, True)] = (cats == cat_idx) & ctrls
 	return masks
@@ -139,7 +139,7 @@ def _group_masks(df):
 def _add_legend(ax):
 	"""Add a legend with one entry per category x (expression, control)."""
 	handles = []
-	for cat_idx in range(len(KCAT_MULTIPLIERS)):
+	for cat_idx in range(len(KEFF_MULTIPLIERS)):
 		for is_ctrl in (False, True):
 			color, marker = _group_style(cat_idx, is_ctrl)
 			handles.append(mlines.Line2D(

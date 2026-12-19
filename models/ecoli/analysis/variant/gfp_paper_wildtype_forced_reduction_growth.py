@@ -1,12 +1,12 @@
 """
-Growth of cells without GFP when a kcat bound forces a smaller perceived
+Growth of cells without GFP when a k_eff bound forces a smaller perceived
 enzyme concentration.
 
 # Figure 4E
 
-Each variant's kcat condition is read from its own modified sim_data
-(gfp_paper_data.kcat_conditions), not from its index, so any variant layout
-works. A bound at multiplier m scales every kcat estimate by m, which acts
+Each variant's k_eff condition is read from its own modified sim_data
+(gfp_paper_data.keff_conditions), not from its index, so any variant layout
+works. A bound at multiplier m scales every k_eff estimate by m, which acts
 like a (1 - m) reduction in enzyme concentration; the x axis is
 100 x (1 - m). One line per estimator. The reference is the unbound no-GFP
 variant with the lowest index.
@@ -39,7 +39,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		data = gfp_paper_data.load(inputDir, simDataFile, metadata,
 			plotOutDir, self.cpus)
 		variants = sorted(int(v) for v in data.designs['variant'])
-		conditions = gfp_paper_data.kcat_conditions(inputDir, variants,
+		conditions = gfp_paper_data.keff_conditions(inputDir, variants,
 			plotOutDir).merge(data.designs[['variant', 'promoter']],
 			on='variant')
 		unbound = conditions[~conditions['bound'] & (conditions['promoter']
@@ -47,7 +47,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		bounded = conditions[conditions['bound'] & (conditions['promoter']
 			== 0)]
 		if unbound.empty or bounded.empty:
-			print('Panel 4E needs an unbound and at least one kcat-bounded'
+			print('Panel 4E needs an unbound and at least one k_eff-bounded'
 				' no-GFP variant; this batch has %d and %d. Skipping.'
 				% (len(unbound), len(bounded)))
 			return

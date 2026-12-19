@@ -37,10 +37,10 @@ ENZYME_REACTION_ID = '{}__{}'
 
 VERBOSE = False
 
-# Minimum kcat estimate to include as a reaction upper bound (units: L/g DCW/h).
+# Minimum k_eff estimate to include as a reaction upper bound (units: L/g DCW/h).
 # Values at or below this are treated as numerical noise from reactions
 # that carried near-zero flux in the reference simulations, not true capacity limits.
-MIN_KCAT_ESTIMATE = 1.0  # L/g DCW/h
+MIN_KEFF_ESTIMATE = 1.0  # L/g DCW/h
 
 
 class InvalidReactionDirectionError(Exception):
@@ -58,20 +58,20 @@ class Metabolism(object):
 		self._build_transport_reactions(raw_data, sim_data)
 		self._build_amino_acid_pathways(raw_data, sim_data)
 		self._add_metabolite_charge(raw_data)
-		self._load_kcat_estimates(raw_data)
+		self._load_keff_estimates(raw_data)
 
 	def _add_metabolite_charge(self, raw_data):
 		self.metabolite_charge = {}
 		for met in raw_data.metabolites:
 			self.metabolite_charge[met["id"]] = met["molecular_charge"]
 
-	def _load_kcat_estimates(self, raw_data):
+	def _load_keff_estimates(self, raw_data):
 		"""
-		Load kcat estimates for below-line essential reactions from flat files.
+		Load k_eff estimates for below-line essential reactions from flat files.
 
-		Sets self.kcat_estimates: dict mapping quantile label to a dict of
-		(reaction_id, catalyst_id) -> kcat_estimate (float, units L/g DCW/h).
-		Only entries with kcat_estimate >= MIN_KCAT_ESTIMATE are included;
+		Sets self.keff_estimates: dict mapping quantile label to a dict of
+		(reaction_id, catalyst_id) -> keff_estimate (float, units L/g DCW/h).
+		Only entries with keff_estimate >= MIN_KEFF_ESTIMATE are included;
 		values below this threshold are treated as noise from reactions that
 		carried near-zero flux in the reference simulations.
 
@@ -80,37 +80,37 @@ class Metabolism(object):
 		'v2_gap', 'v2_smoothed_max', 'v2_drop_top_20'.
 		"""
 		sources = {
-			'median': raw_data.kcat_estimates.kcat_estimates_median,
-			'p05':    raw_data.kcat_estimates.kcat_estimates_p05,
-			'p10':    raw_data.kcat_estimates.kcat_estimates_p10,
-			'p90':    raw_data.kcat_estimates.kcat_estimates_p90,
-			'p95':    raw_data.kcat_estimates.kcat_estimates_p95,
-			'p99':    raw_data.kcat_estimates.kcat_estimates_p99,
-			'p999':   raw_data.kcat_estimates.kcat_estimates_p999,
-			'max':          raw_data.kcat_estimates.kcat_estimates_max,
-			'smoothed_max': raw_data.kcat_estimates.kcat_estimates_smoothed_max,
-			'smoothed_max_buffered': raw_data.kcat_estimates.kcat_estimates_smoothed_max_buffered,
+			'median': raw_data.keff_estimates.keff_estimates_median,
+			'p05':    raw_data.keff_estimates.keff_estimates_p05,
+			'p10':    raw_data.keff_estimates.keff_estimates_p10,
+			'p90':    raw_data.keff_estimates.keff_estimates_p90,
+			'p95':    raw_data.keff_estimates.keff_estimates_p95,
+			'p99':    raw_data.keff_estimates.keff_estimates_p99,
+			'p999':   raw_data.keff_estimates.keff_estimates_p999,
+			'max':          raw_data.keff_estimates.keff_estimates_max,
+			'smoothed_max': raw_data.keff_estimates.keff_estimates_smoothed_max,
+			'smoothed_max_buffered': raw_data.keff_estimates.keff_estimates_smoothed_max_buffered,
 			# v2 estimators (top-K gap, short-window smoothed_max, drop_top_20).
-			# Populated by kcat_estimates_v2_to_tsv.py; each TSV carries a
+			# Populated by keff_estimates_v2_to_tsv.py; each TSV carries a
 			# provenance header naming the run it was estimated from.
-			'v2_gap':         raw_data.kcat_estimates.kcat_estimates_v2_gap,
-			'v2_smoothed_max': raw_data.kcat_estimates.kcat_estimates_v2_smoothed_max,
-			'v2_drop_top_20': raw_data.kcat_estimates.kcat_estimates_v2_drop_top_20,
+			'v2_gap':         raw_data.keff_estimates.keff_estimates_v2_gap,
+			'v2_smoothed_max': raw_data.keff_estimates.keff_estimates_v2_smoothed_max,
+			'v2_drop_top_20': raw_data.keff_estimates.keff_estimates_v2_drop_top_20,
 		}
-		self.kcat_estimates = {}
+		self.keff_estimates = {}
 		for label, rows in sources.items():
-			self.kcat_estimates[label] = {
-				(row['reaction_id'], row['catalyst_id']): kcat
+			self.keff_estimates[label] = {
+				(row['reaction_id'], row['catalyst_id']): keff
 				for row in rows
-				if (kcat := float(row['kcat_estimate'])) >= MIN_KCAT_ESTIMATE
+				if (keff := float(row['keff_estimate'])) >= MIN_KEFF_ESTIMATE
 			}
 
 		# Track which reactions received a low-variance buffer so the
 		# variant can selectively exclude them.  The 'buffered' field is
 		# JSON-decoded by JsonReader, so it arrives as a Python bool.
-		self.kcat_buffered_reactions = {
+		self.keff_buffered_reactions = {
 			(row['reaction_id'], row['catalyst_id'])
-			for row in raw_data.kcat_estimates.kcat_estimates_smoothed_max_buffered
+			for row in raw_data.keff_estimates.keff_estimates_smoothed_max_buffered
 			if row.get('buffered') is True
 		}
 

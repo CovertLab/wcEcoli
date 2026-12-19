@@ -1,10 +1,10 @@
 """
 Heatmap dashboard for the new_gene_trl_eff_sweep variant.
 
-Adapted from new_gene_kcat_translation_efficiency_heatmaps.py. Heatmaps are
-len(KCAT_MULTIPLIERS) columns (one per kcat category) x (N_TRL_EFF + 1) rows
+Adapted from new_gene_keff_translation_efficiency_heatmaps.py. Heatmaps are
+len(KEFF_MULTIPLIERS) columns (one per k_eff category) x (N_TRL_EFF + 1) rows
 (control + trl_eff values). Only 1 expression factor (8.5), so the expression
-axis collapses into the kcat-category column dimension.
+axis collapses into the k_eff-category column dimension.
 
 Uses the same HEATMAPS_TO_MAKE_LIST and data extraction methods from the
 parent class via inheritance.
@@ -16,8 +16,8 @@ import math
 import os.path
 import pickle
 
-from models.ecoli.analysis.variant.new_gene_kcat_translation_efficiency_heatmaps import (
-	Plot as KcatHeatmapsPlot,
+from models.ecoli.analysis.variant.new_gene_keff_translation_efficiency_heatmaps import (
+	Plot as KeffHeatmapsPlot,
 	HEATMAPS_TO_MAKE_LIST,
 	DASHBOARD_FLAG,
 	STD_DEV_FLAG,
@@ -35,7 +35,7 @@ from models.ecoli.sim.variants.new_gene_trl_eff_sweep import (
 	TRL_EFF_VALUES,
 	EXPRESSION_FACTOR,
 	N_TRL_EFF,
-	KCAT_MULTIPLIERS,
+	KEFF_MULTIPLIERS,
 	category_label,
 	variant_to_category,
 )
@@ -43,10 +43,10 @@ from wholecell.analysis.analysis_tools import exportFigure
 from wholecell.analysis.plotting_tools import heatmap
 
 
-class Plot(KcatHeatmapsPlot):
+class Plot(KeffHeatmapsPlot):
 	"""
 	Subclass that overrides do_plot to handle the new_gene_trl_eff_sweep
-	variant index layout (len(KCAT_MULTIPLIERS) columns: one per kcat
+	variant index layout (len(KEFF_MULTIPLIERS) columns: one per k_eff
 	category; N_TRL_EFF+1 rows: control + trl_eff values).
 
 	All data extraction methods are inherited from the parent class.
@@ -65,18 +65,18 @@ class Plot(KcatHeatmapsPlot):
 			self.sim_data)
 
 		# Axis labels for heatmap:
-		# - "columns" (exp axis in parent code) = kcat categories
+		# - "columns" (exp axis in parent code) = k_eff categories
 		# - "rows" (trl_eff axis) = N_TRL_EFF + 1 values: control + trl_eff values
-		n_cols = len(KCAT_MULTIPLIERS)  # 4
+		n_cols = len(KEFF_MULTIPLIERS)  # 4
 		n_rows = N_TRL_EFF + 1  # control + N_TRL_EFF trl_eff values
 
-		# Column labels (one per kcat category)
+		# Column labels (one per k_eff category)
 		col_labels = [category_label(c) for c in range(n_cols)]
 		# Row labels (trl_eff axis in parent code)
 		row_labels = ['Control (KO)'] + [str(v) for v in TRL_EFF_VALUES]
 
 		# Map variant indexes to (trl_eff_index, exp_index) for heatmap data.
-		# exp_index = kcat category (0..3); trl_eff_index = local_index
+		# exp_index = k_eff category (0..3); trl_eff_index = local_index
 		# (0=control, 1..N_TRL_EFF=trl_eff values).
 		variants = self.ap.get_variants()
 		variant_index_to_list_indices = {}
@@ -461,7 +461,7 @@ class Plot(KcatHeatmapsPlot):
 		# Create data structures for heatmaps
 		# Dimensions: (initial_index, trl_eff_index, exp_index)
 		# where trl_eff_index is local_index (0=control, 1..N_TRL_EFF)
-		# and exp_index is 0=no-kcat, 1=kcat
+		# and exp_index is 0=no-k_eff, 1=k_eff
 		self.heatmap_data = {}
 		self.heatmap_data["completed_gens_heatmap"] = np.zeros((
 			1, n_rows, n_cols))
@@ -529,7 +529,7 @@ class Plot(KcatHeatmapsPlot):
 		print("---Plotting---")
 		plot_suffix = "_gens_" + str(MIN_CELL_INDEX) + "_through_" + str(
 			MAX_CELL_INDEX)
-		heatmap_x_label = "Kcat Category"
+		heatmap_x_label = "k_eff category"
 		heatmap_y_label = "Translation Efficiency"
 		figsize_x = 5 * n_cols
 		figsize_y = 1.2 * n_rows

@@ -218,10 +218,10 @@ DOUBLING_TIME_PART = 'doubling_time'
 SHOWCASE_PROTEOME_SHARE = 0.20
 TRANSCRIPTOME_TARGET_PROTEOME_SHARE = SHOWCASE_PROTEOME_SHARE
 
-# Figure 4. The metabolic enzymes followed are the catalysts with a kcat
-# estimate under this estimator: the enzymes a kcat bound can act on. It must
+# Figure 4. The metabolic enzymes followed are the catalysts with a k_eff
+# estimate under this estimator: the enzymes a k_eff bound can act on. It must
 # match the estimator the M1/M2 variants apply.
-KCAT_ESTIMATOR = 'max'
+KEFF_ESTIMATOR = 'max'
 # Flux ratios (4C) use reactions carrying at least this flux (mmol/gDCW/h) in
 # both conditions, with the same direction.
 FLUX_FLOOR = 1e-9

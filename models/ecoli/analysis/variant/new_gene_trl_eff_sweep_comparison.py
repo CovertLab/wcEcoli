@@ -1,12 +1,12 @@
 """
 Summary plot for the new_gene_trl_eff_sweep variant comparing doubling-time
-impacts across four kcat-constraint categories at matching translation
+impacts across four k_eff-constraint categories at matching translation
 efficiencies.
 
 Produces four panels:
 
   1. Completion rate  -- fraction of seeds that reached the final generation,
-     one bar per variant. Bars are colored by kcat category.
+     one bar per variant. Bars are colored by k_eff category.
 
   2. Mean doubling time by generation  -- heatmap (variants x generations).
      Cells that timed out (> MAX_DOUBLING_TIME_MIN minutes) are excluded.
@@ -26,7 +26,7 @@ from models.ecoli.analysis import variantAnalysisPlot
 from models.ecoli.sim.variants.new_gene_trl_eff_sweep import (
 	TRL_EFF_VALUES,
 	EXPRESSION_FACTOR,
-	KCAT_MULTIPLIERS,
+	KEFF_MULTIPLIERS,
 	category_label,
 	is_control,
 	variant_to_category,
@@ -41,7 +41,7 @@ MAX_DOUBLING_TIME_MIN = 300
 
 # Canonical category visual encoding (shared across all trl_eff_sweep scripts)
 CATEGORY_COLORS = {
-	0: (27/255, 132/255, 198/255),   # no_kcat -- blue
+	0: (27/255, 132/255, 198/255),   # no_keff -- blue
 	1: (202/255,   0/255,  32/255),  # 1.0x    -- red
 	2: (230/255, 120/255,  25/255),  # 0.8x    -- orange
 	3: (120/255,  60/255, 155/255),  # 0.6x    -- purple
@@ -66,7 +66,7 @@ def _variant_label(index):
 
 
 def _variant_color(index):
-	"""Return a color for a variant index, keyed on its kcat category."""
+	"""Return a color for a variant index, keyed on its k_eff category."""
 	cat_idx, _ = variant_to_category(index)
 	if is_control(index):
 		return CONTROL_COLORS[cat_idx]
@@ -265,10 +265,10 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		ax4.set_xticks(x)
 		ax4.set_xticklabels(labels, fontsize=7, rotation=90)
 
-		# Legend -- one entry per kcat category (expression + control)
+		# Legend -- one entry per k_eff category (expression + control)
 		from matplotlib.patches import Patch
 		legend_elements = []
-		for cat_idx in range(len(KCAT_MULTIPLIERS)):
+		for cat_idx in range(len(KEFF_MULTIPLIERS)):
 			cat = category_label(cat_idx)
 			legend_elements.append(Patch(
 				facecolor=CATEGORY_COLORS[cat_idx],

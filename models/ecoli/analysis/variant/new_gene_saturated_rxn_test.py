@@ -5,7 +5,7 @@ Per-condition summary for the saturated-reaction causality test variant
 Aggregates doubling time and average ppGpp concentration across seeds for
 each of the 17 conditions, emits a structured CSV, and plots:
   1. Bar chart: doubling time per condition with seed std error bars,
-     color-coded by group (no-gfp / gfp+unconstrained / gfp+full kcat /
+     color-coded by group (no-gfp / gfp+unconstrained / gfp+full k_eff /
      gfp+4-rxn / gfp+16-rxn / no-gfp+constrained), and a dashed reference
      line at the no-gfp-unconstrained dt.
   2. dt vs trl_eff scatter for the four gfp constraint scopes
@@ -40,7 +40,7 @@ N_GENS_TO_USE = 8
 GROUP_STYLE = {
 	(False, None):     ('no-gfp unconstrained',     '#999999'),
 	(True,  None):     ('gfp unconstrained',        '#1f77b4'),  # blue
-	(True,  'full'):   ('gfp + full kcat 1.0x',     '#9467bd'),  # purple
+	(True,  'full'):   ('gfp + full k_eff 1.0x',     '#9467bd'),  # purple
 	(True,  'rxns4'):  ('gfp + 4-rxn 1.0x',         '#ff7f0e'),  # orange
 	(True,  'rxns16'): ('gfp + 16-rxn 1.0x',        '#d62728'),  # red
 	(False, 'rxns4'):  ('no-gfp + 4-rxn',           '#a1d99b'),  # light green
@@ -182,13 +182,13 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 		# --- dt vs trl_eff scatter (gfp variants only) --- #
 		series = {
 			'unconstrained': [],
-			'full kcat 1.0x': [],
+			'full k_eff 1.0x': [],
 			'4-rxn 1.0x': [],
 			'16-rxn 1.0x': [],
 		}
 		series_color = {
 			'unconstrained': GROUP_STYLE[(True, None)][1],
-			'full kcat 1.0x': GROUP_STYLE[(True, 'full')][1],
+			'full k_eff 1.0x': GROUP_STYLE[(True, 'full')][1],
 			'4-rxn 1.0x': GROUP_STYLE[(True, 'rxns4')][1],
 			'16-rxn 1.0x': GROUP_STYLE[(True, 'rxns16')][1],
 		}
@@ -199,7 +199,7 @@ class Plot(variantAnalysisPlot.VariantAnalysisPlot):
 			if rxn_set is None:
 				series['unconstrained'].append((trl_eff, dt_mean[vi], dt_std[vi]))
 			elif rxn_set == 'full':
-				series['full kcat 1.0x'].append((trl_eff, dt_mean[vi], dt_std[vi]))
+				series['full k_eff 1.0x'].append((trl_eff, dt_mean[vi], dt_std[vi]))
 			elif rxn_set == 'rxns4':
 				series['4-rxn 1.0x'].append((trl_eff, dt_mean[vi], dt_std[vi]))
 			elif rxn_set == 'rxns16':
