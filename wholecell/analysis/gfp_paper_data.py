@@ -1412,6 +1412,10 @@ def pooled_response(events: pd.DataFrame, column: str,
 # --------------------------------------------------------------------------
 # Machinery traces through the run (Figure 2E)
 TRACE_POINTS = 10       # equal fractions of each cell cycle
+# Bump whenever what a cached trace holds changes, so stale caches are not
+# read back silently. 2: each bin carries its real Main.time and each cycle
+# its start and end time (2026-12-14, Figure 1B on a time axis).
+TRACE_CACHE_TAG = 2
 # Quantities a trace can follow; each is a per-time-step series in one cell.
 # Instantaneous growth rate (dry-mass growth / dry mass) has bursts of one to
 # two minutes when metabolism refills small-molecule pools: in one 102-step
@@ -1487,22 +1491,33 @@ def trace_series(sim_out: str, name: str, gene: GeneInfo,
 
 
 def _cycle_trace(args):
-	"""Mean of each series in each of n_points fractions of one cycle."""
+	"""
+	Mean of each series in each of n_points fractions of one cycle, with the
+	mean Main.time of each fraction (time_s) and the cycle's first and last
+	time step (cycle_start_s, cycle_end_s), all in simulation seconds.
+	"""
 	path, gene_dict, full_rnap, n_points, series = args
 	try:
 		cell = _Cell(path)
 		values = {name: _trace_series(cell, name, gene_dict, full_rnap)
 			for name in series}
+		time = cell.column('Main', 'time')
 	except Exception:                                       # noqa: BLE001
 		return []
+	if time is None:
+		return []
+	time = np.asarray(time, dtype=float)
 	lengths = {len(v) for v in values.values() if v is not None}
 	if len(lengths) != 1 or lengths.pop() < n_points:
 		return []
 	n = len(next(v for v in values.values() if v is not None))
+	if len(time) != n:
+		return []
 	edges = np.linspace(0, n, n_points + 1).astype(int)
 	rows = []
 	for k, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
-		row = {'point': k}
+		row = {'point': k, 'time_s': float(time[a:b].mean()),
+			'cycle_start_s': float(time[0]), 'cycle_end_s': float(time[-1])}
 		for name, v in values.items():
 			# Growth rate is already smoothed; the bin median keeps any
 			# remaining burst from setting the bin. Counts use the bin mean.
@@ -1527,10 +1542,15 @@ def cycle_traces(data: 'PaperData', variants: Sequence[int],
 	mRNA is the physical count; growth rate is per hour. Every generation is
 	included, not just the analysis window.
 
+	Each bin also carries its real simulation time, so a caller can put
+	lineages on their own clocks instead (see hours_since_induction).
+
 	Returns:
 		columns variant, seed, generation, point, x (generation + fraction of
-		the cycle at the bin centre), and one per series. Cached per
-		(variant, series, n_points).
+		the cycle at the bin centre), time_s (mean Main.time of the bin),
+		cycle_start_s and cycle_end_s (the cycle's first and last time step),
+		and one per series. Cached per (variant, series, n_points,
+		TRACE_CACHE_TAG).
 	"""
 	unknown = set(series) - set(TRACE_SERIES)
 	if unknown:
@@ -1541,7 +1561,7 @@ def cycle_traces(data: 'PaperData', variants: Sequence[int],
 	gene_dict = asdict(data.gene)
 	cache_dir = os.path.join(plot_out_dir, CACHE_SUBDIR)
 	os.makedirs(cache_dir, exist_ok=True)
-	tag = '%d_%s' % (n_points, '-'.join(series))
+	tag = 'v%d_%d_%s' % (TRACE_CACHE_TAG, n_points, '-'.join(series))
 	frames = []
 	for variant in variants:
 		rows = data.cycles[data.cycles['variant'] == variant].sort_values(
@@ -1549,6 +1569,7 @@ def cycle_traces(data: 'PaperData', variants: Sequence[int],
 		cache = os.path.join(cache_dir, 'traces_%s_%06d.csv' % (tag, variant))
 		stamp = cache[:-4] + '.json'
 		key = json.loads(json.dumps({'version': CACHE_VERSION,
+			'trace_tag': TRACE_CACHE_TAG,
 			'n_points': n_points, 'series': list(series),
 			'growth_smooth': GROWTH_TRACE_SMOOTH_STEPS,
 			'paths': list(rows['path'])}))
@@ -1573,7 +1594,8 @@ def cycle_traces(data: 'PaperData', variants: Sequence[int],
 				**r) for seed, gen, trace in zip(rows['seed'],
 				rows['generation'], results) for r in trace]
 			frame = pd.DataFrame(records, columns=['variant', 'seed',
-				'generation', 'x', 'point'] + list(series))
+				'generation', 'x', 'point', 'time_s', 'cycle_start_s',
+				'cycle_end_s'] + list(series))
 			suffix = '.%d.tmp' % os.getpid()
 			frame.to_csv(cache + suffix, index=False)
 			with open(stamp + suffix, 'w') as f:
@@ -1582,6 +1604,23 @@ def cycle_traces(data: 'PaperData', variants: Sequence[int],
 			os.replace(cache + suffix, cache)
 		frames.append(frame)
 	return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+
+
+def hours_since_induction(traces: pd.DataFrame,
+		induction_gen: int = C.NEW_GENE_INDUCTION_GEN) -> pd.DataFrame:
+	"""
+	Traces from cycle_traces on each lineage's own clock: adds t_h (bin time)
+	and cycle_start_h / cycle_end_h, in hours since the first time step of
+	generation `induction_gen` in that lineage (negative before it).
+	Lineages that never reached `induction_gen` are dropped.
+	"""
+	starts = traces[traces['generation'] == induction_gen].groupby(
+		['variant', 'seed'])['cycle_start_s'].first().rename('_zero_s')
+	out = traces.join(starts, on=['variant', 'seed'], how='inner')
+	for column, source in (('t_h', 'time_s'),
+			('cycle_start_h', 'cycle_start_s'), ('cycle_end_h', 'cycle_end_s')):
+		out[column] = (out[source] - out['_zero_s']) / SECONDS_PER_HOUR
+	return out.drop(columns='_zero_s').reset_index(drop=True)
 
 
 # --------------------------------------------------------------------------
