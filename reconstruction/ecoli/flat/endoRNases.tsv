@@ -1,3 +1,21 @@
+# All kcats here are one shared placeholder value (0.1/s, changed from 0.001
+# and 0.005 in 2015-2016). Because the value is the same
+# for every endoRNase, it cancels out in the ParCa's Km fit
+# (setKmCooperativeEndoRNonLinearRNAdecay), so only the endoRNase counts
+# affect mRNA decay.
+#
+# Note that several enzymes listed here likely do not cleave cytoplasmic mRNA:
+# RNase I (EG10856, periplasmic), RNase HI and HII (EG10860, EG10861, which cut RNA in
+# RNA-DNA hybrids), the RNase P protein (EG10862, which works on tRNA
+# precursors as part of RNase P), RNase BN (CPLX0-3601, mainly tRNA
+# processing) and RNase LS (CPLX0-8095, a toxin). The main mRNA-decay
+# endoRNases, RNase E (CPLX0-3461), G (CPLX0-1621) and III (CPLX0-3281), make
+# up only ~30% of the modeled capacity. The basal fit absorbs this, but in
+# other media the capacity then follows the expression of mostly non-mRNA
+# enzymes.
+#
+# Note #2: The RNA degradosome (CPLX0-2381) is not listed, so RNase E inside
+# degradosomes is not counted as endoRNase capacity in the sim.
 "endoRnase"	"kcat (1 / units.s)"
 "EG10856-MONOMER"	0.1
 "CPLX0-3281"	0.1

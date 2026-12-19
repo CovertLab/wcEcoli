@@ -1116,6 +1116,35 @@ def setRNAExpression(sim_data):
 
 	rna_index_to_adjustment = {}
 
+	# NOTE: these adjustments multiply expression, so a gene with exactly 0 TPM
+	# in the basal RNA-seq stays at 0 no matter the factor. 65 protein-coding
+	# genes are exactly 0 in all five rnaseq_rsem_tpm_mean.tsv conditions, and
+	# PRECISE-1K (precise1k_m9_glucose_tpm.tsv) has >1 TPM for 36 of them,
+	# mostly very small ORFs (leader peptides, small proteins), which suggests
+	# that some could be zeros due to quantification dropout. 22 of those 36
+	# share no transcription unit with another gene, so they can never be
+	# expressed in the sim (there is a chance the others could though if
+	# operons are on and these genes sit on TUs with other genes that have
+	# nonzero inputs). Two of the 36 are also complex subunits:
+	# - cydH (G0-10594) is a required subunit of cytochrome bd-I
+	#   (CYT-D-UBIOX-CPLX), so bd-I can never form.
+	#   That blocks its two reactions:
+	#     1. RXN0-5266 (ubiquinol oxidase, 1 H+/e-). bd-II (APP-UBIOX-CPLX) is
+	#     	the only other catalyst.
+	#     2. RXN-19778 (periplasmic ubiquinol peroxidase, H2O2 -> H2O). bd-I
+	#     	is its only catalyst, so this never runs.
+	#   So without bd-I, the model lacks the high-O2-affinity oxidase, and
+	#   cytochrome bo (RXN0-5268) carries all O2 reduction.
+	# - appX (MONOMER0-2817) is a required subunit of bd-II. It has a 0 TPM
+	# 	input but shares TUs with appA/B/C (~5-11 TPM aerobically), so bd-II
+	# 	may form at low levels, depending on the ParCa TU fit (operons on).
+	#
+	# For these reasons, it might be good to consider adding a different kind
+	# of adjustment in the future (e.g. a small nonzero fill value for vital
+	# genes, or one set relative to a complex partner, such as cydH=0.78x(cydA)
+	# from the PRECISE-1K ratio) for genes with exactly zero counts where
+	# another dataset reports expression.
+	# TODO: consider implementing the above with the data filtration code idea
 	for mol_id, adj_factor in sim_data.adjustments.rna_expression_adjustments.items():
 		if mol_id in cistron_ids:
 			# Find indexes of all RNAs containing the cistron
@@ -1563,6 +1592,43 @@ def createBulkContainer(sim_data, expression, doubling_time):
 
 	return bulkContainer
 
+def getEndoRNaseCounts(sim_data, bulkContainer):
+	"""
+	Get the expected counts of each endoRNase from a container that holds only
+	protein monomers. Several endoRNases are complexes, whose own counts are
+	zero in such a container, so their counts are estimated as the number of
+	complexes that the available subunits could form.
+
+	NOTE: The estimate treats each complex as if all its subunits are free.
+	In the sim, some RNase E (CPLX0-3461) is held in the degradosome (CPLX0-2381)
+	and some of the RNase LS monomer in CPLX0-7909, and neither of those is counted
+	as an endoRNase, so this slightly overestimates the sim's capacity (about
+	4% of total capacity on glucose, 6% in rich). See the comments in
+	reconstruction/ecoli/flat/endoRNases.tsv for more information this. 
+
+	Args:
+		sim_data (SimulationDataEcoli object): simulation data
+		bulkContainer (BulkObjectsContainer object): expected counts of bulk
+			molecules, with all proteins as monomers
+
+	Returns:
+		ndarray[float]: expected counts, in the order of
+			sim_data.process.rna_decay.endoRNase_ids
+	"""
+	complexation = sim_data.process.complexation
+	complex_ids = set(complexation.ids_complexes)
+	counts = []
+	for endoRNase_id in sim_data.process.rna_decay.endoRNase_ids:
+		if endoRNase_id in complex_ids:
+			subunits = complexation.get_monomers(endoRNase_id)
+			counts.append(np.min(
+				bulkContainer.counts(subunits['subunitIds'])
+				/ subunits['subunitStoich']))
+		else:
+			counts.append(bulkContainer.count(endoRNase_id))
+
+	return np.array(counts)
+
 def setRibosomeCountsConstrainedByPhysiology(
 		sim_data,
 		bulkContainer,
@@ -1748,7 +1814,7 @@ def setRNAPCountsConstrainedByPhysiology(
 
 		# Gompute input arguments for netLossRateFromDilutionAndDegradationRNA()
 		rnaConc = countsToMolar * bulkContainer.counts(sim_data.process.transcription.rna_data['id'])
-		endoRNaseConc = countsToMolar * bulkContainer.counts(sim_data.process.rna_decay.endoRNase_ids)
+		endoRNaseConc = countsToMolar * getEndoRNaseCounts(sim_data, bulkContainer)
 		kcatEndoRNase = sim_data.process.rna_decay.kcats
 		totalEndoRnaseCapacity = units.sum(endoRNaseConc * kcatEndoRNase)
 
@@ -1917,7 +1983,7 @@ def fitExpression(sim_data, bulkContainer, doubling_time, avgCellDryMassInit, Km
 		cellVolume = avgCellDryMassInit / cellDensity / dryMassFraction
 		countsToMolar = 1 / (sim_data.constants.n_avogadro * cellVolume)
 
-		endoRNaseConc = countsToMolar * bulkContainer.counts(sim_data.process.rna_decay.endoRNase_ids)
+		endoRNaseConc = countsToMolar * getEndoRNaseCounts(sim_data, bulkContainer)
 		kcatEndoRNase = sim_data.process.rna_decay.kcats
 		totalEndoRnaseCapacity = units.sum(endoRNaseConc * kcatEndoRNase)
 
@@ -3650,8 +3716,7 @@ def setKmCooperativeEndoRNonLinearRNAdecay(sim_data, bulkContainer):
 		sim_data.process.transcription.rna_data['deg_rate'].asNumber(1/units.s),
 		sim_data.process.transcription.mature_rna_data['deg_rate'].asNumber(1/units.s)
 		))
-	endoRNaseConc = countsToMolar * bulkContainer.counts(
-		sim_data.process.rna_decay.endoRNase_ids)
+	endoRNaseConc = countsToMolar * getEndoRNaseCounts(sim_data, bulkContainer)
 	kcatEndoRNase = sim_data.process.rna_decay.kcats
 	totalEndoRnaseCapacity = units.sum(endoRNaseConc * kcatEndoRNase)
 
