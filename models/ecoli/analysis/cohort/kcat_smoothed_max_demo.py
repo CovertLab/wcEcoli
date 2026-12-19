@@ -64,6 +64,7 @@ from models.ecoli.processes.metabolism import (
 from models.ecoli.analysis.cohort.kcat_estimates_v2_with_estimators import (
 	SMOOTH_WINDOW,
 	IGNORE_FIRST_N_GENS,
+	RESTRICT_TO_BELOW_LINE_ESSENTIAL,
 	_read_csv_ids,
 	below_line_essential_monomer_ids_filepath,
 	below_line_essential_complex_ids_filepath,
@@ -237,12 +238,15 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				catalyst_id_to_reaction_ids_dict.setdefault(cid, []).append(
 					reaction_id)
 
-		below_line_essential_catalyst_ids_unique = list(
-			set(below_line_essential_ids) & set(listener_catalyst_ids))
+		if RESTRICT_TO_BELOW_LINE_ESSENTIAL:
+			selected_catalyst_ids = set(below_line_essential_ids) & set(
+				listener_catalyst_ids)
+		else:
+			selected_catalyst_ids = set(listener_catalyst_ids)
 
 		pair_reaction_ids = []
 		pair_catalyst_ids = []
-		for catalyst_id in below_line_essential_catalyst_ids_unique:
+		for catalyst_id in sorted(selected_catalyst_ids):
 			if catalyst_id not in catalyst_id_to_reaction_ids_dict:
 				continue
 			for reaction_id in catalyst_id_to_reaction_ids_dict[catalyst_id]:
@@ -257,9 +261,9 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 		reactions_to_filter_out = set()
 		for reaction_id in set(pair_reaction_ids):
 			all_cats = reaction_id_to_catalyst_ids_dict.get(reaction_id, [])
-			essential_cat_count = sum(
-				1 for c in all_cats if c in below_line_essential_ids)
-			if len(all_cats) > 1 and essential_cat_count < len(all_cats):
+			covered = sum(
+				1 for c in all_cats if c in selected_catalyst_ids)
+			if len(all_cats) > 1 and covered < len(all_cats):
 				reactions_to_filter_out.add(reaction_id)
 
 		rxn_indexes = []

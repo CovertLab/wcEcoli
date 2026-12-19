@@ -280,8 +280,7 @@ def design_heatmap(ax, designs, column: str, cmap, vmin: float, vmax: float,
 	Promoter x RBS heatmap of one design-table column.
 
 	Rows are RBS strengths (strongest at the top), columns promoter
-	strengths, induced designs only. Cells of marked designs (more than
-	FAILED_LINEAGE_FRACTION of lineages lost) are hatched, the heatmap's form
+	strengths, induced designs only. Cells of marked designs (at least FAILED_LINEAGE_COUNT lineages lost) are hatched, the heatmap's form
 	of the hollow marker; a design that was run
 	but lost every lineage is a hatched empty cell marked with a dash, and
 	designs not run are left blank. Values are written in ink that stays
@@ -540,7 +539,7 @@ def apply() -> None:
 # --------------------------------------------------------------------------
 # Failed lineages: one rule, applied everywhere
 #
-# A design that lost more than FAILED_LINEAGE_FRACTION of its lineages
+# A design that lost at least FAILED_LINEAGE_COUNT of its lineages
 # (gfp_paper_data.lost_too_many) stays in the figures, drawn hollow, with
 # FAILED_LABEL in the legend. Marking is display only: every design's mean
 # comes from its surviving lineages, marked or not, and fits use all of them.
@@ -550,8 +549,8 @@ def apply() -> None:
 # The heatmap form of the hollow marker, sparse enough to read numbers through.
 FAILED_HATCH = '//'
 FAILED_LABEL = ('at least one lineage failed'
-	if C.FAILED_LINEAGE_FRACTION <= 0
-	else 'over %g%% of lineages failed' % (100 * C.FAILED_LINEAGE_FRACTION))
+	if C.FAILED_LINEAGE_COUNT <= 1
+	else '%d or more lineages failed' % C.FAILED_LINEAGE_COUNT)
 LINEAGE_FAILED_LABEL = 'cycles from lineages that failed'
 
 

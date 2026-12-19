@@ -30,14 +30,15 @@ ANALYSIS_LAST_GEN = 23                    # inclusive
 MIN_CELL_INDEX = ANALYSIS_FIRST_GEN
 MAX_CELL_INDEX = ANALYSIS_LAST_GEN + 1
 
-# A design is marked (hollow point, hatched cell) when it lost any lineage.
-# Set to 0 on 2026-12-09: with 5 seeds per design in B1 a single loss is 20%
-# of the design, so a threshold that tolerates one loss hides most of the
-# high-burden corner. Marking is display only: means and fits use every
-# design's surviving lineages either way, and every loss is counted in the
-# sidecars. Raise this again if a later batch has enough seeds for one
-# isolated crash to be noise.
-FAILED_LINEAGE_FRACTION = 0.0
+# A design is marked (hollow point, hatched cell) when it lost at least this
+# many lineages. A count, not a fraction, because the batches differ in depth:
+# the question the mark answers is "was this a one-off crash or a pattern",
+# and one crash is one crash whether the design has 6 seeds or 20. Set to 2 on
+# 2026-12-18, replacing a fraction of 0.0 that marked any single loss and so
+# hatched most of the high-burden corner. Marking is display only: means and
+# fits use every design's surviving lineages either way, and every loss is
+# counted in the sidecars.
+FAILED_LINEAGE_COUNT = 2
 
 # Main grid (batch B1). Expression factors are log10 multipliers; the variant
 # file raises 10 ** (factor - 1). The first entry must be 0, which is the

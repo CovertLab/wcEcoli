@@ -1,5 +1,14 @@
 """
-Analysis script to estimate kcat values for below-line essential metabolic reactions.
+Exploration script for kcat values, scoped to below-line essential
+metabolic reactions.
+
+NOTE (2026-12-18): this one still uses the below-line essential subset.
+The production estimators (kcat_estimations.py,
+kcat_estimates_v2_with_estimators.py) and the two diagnostic scripts
+beside them now default to every catalyst the FBA listener reports, via
+RESTRICT_TO_BELOW_LINE_ESSENTIAL. This script was left on the narrow
+scope deliberately -- it has its own second catalyst list and a
+different filter shape -- so do not compare its counts with theirs.
 
 This script:
 1. Identifies catalysts (enzymes) associated with below-line proteome genes

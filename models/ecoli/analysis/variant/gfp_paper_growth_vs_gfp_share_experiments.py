@@ -4,8 +4,7 @@ Growth against GFP's share of the proteome, one point per design.
 # Figure 2C
 
 Each point is a design's window mean over its surviving lineages; hollow
-points are designs that lost more than FAILED_LINEAGE_FRACTION of their
-lineages. A straight line is fitted (least squares) to growth rate relative to
+points are designs that lost at least FAILED_LINEAGE_COUNT of their lineages. A straight line is fitted (least squares) to growth rate relative to
 the seed-matched control against GFP share, using the no-GFP control (1 at
 0%, by definition) and every GFP design with a surviving lineage, hollow or
 not; it is solid over the range it was fitted to and dashed beyond. The slope

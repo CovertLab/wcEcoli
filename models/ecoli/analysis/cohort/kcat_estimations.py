@@ -1,11 +1,11 @@
 """
-Analysis script to estimate kcat values for below-line essential metabolic reactions.
+Analysis script to estimate kcat values for metabolic reactions.
 
 This script:
 1. Identifies catalysts (enzymes) associated with below-line proteome genes
 2. Maps these catalysts to their corresponding metabolic reactions
 3. Calculates kcat estimates by dividing reaction fluxes by catalyst concentrations
-4. Outputs per-quantile TSV files of kcat estimates for essential reactions
+4. Outputs per-quantile TSV files of kcat estimates
 
 Memory-efficient design: reads only the needed reaction/catalyst columns and
 processes one cell at a time, accumulating per-pair kcat values, rather than
@@ -32,6 +32,13 @@ IGNORE_FIRST_N_GENS = 4
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
 	os.path.dirname(os.path.abspath(__file__))))))
+# Which catalysts get a kcat estimate. True reproduces the original scope --
+# the below-line essential subset, which gave 375 reactions / 163 catalysts.
+# False, the default since 2026-12-18, estimates for every catalyst the FBA
+# listener reports, so the bounds cover the whole network rather than a
+# subset chosen by which enzymes happened to fall under GFP.
+RESTRICT_TO_BELOW_LINE_ESSENTIAL = False
+
 below_line_directory = os.path.join(
 	_REPO_ROOT, "reconstruction", "ecoli", "scripts",
 	"new_gene_below_line_proteome_ids")
@@ -100,34 +107,44 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 			for cid in cat_ids:
 				catalyst_id_to_reaction_ids_dict.setdefault(cid, []).append(reaction_id)
 
-		# Build ordered list of (reaction_id, catalyst_id) pairs for essential reactions
-		below_line_essential_catalyst_ids_unique = list(
-			set(below_line_essential_ids) & set(listener_catalyst_ids))
+		# Build ordered list of (reaction_id, catalyst_id) pairs. The set of
+		# catalysts considered is either the below-line essential subset or
+		# every catalyst the FBA listener reports; see
+		# RESTRICT_TO_BELOW_LINE_ESSENTIAL.
+		if RESTRICT_TO_BELOW_LINE_ESSENTIAL:
+			selected_catalyst_ids = set(below_line_essential_ids) & set(
+				listener_catalyst_ids)
+		else:
+			selected_catalyst_ids = set(listener_catalyst_ids)
+		print(f"Estimating kcats for {len(selected_catalyst_ids)} catalysts "
+			f"({'below-line essential only' if RESTRICT_TO_BELOW_LINE_ESSENTIAL else 'all listener catalysts'}).")
 
 		pair_reaction_ids = []
 		pair_catalyst_ids = []
-		for catalyst_id in below_line_essential_catalyst_ids_unique:
+		for catalyst_id in sorted(selected_catalyst_ids):
 			if catalyst_id not in catalyst_id_to_reaction_ids_dict:
-				print(f"Warning: Below line essential catalyst {catalyst_id} not in reaction_catalysts mapping.")
+				print(f"Warning: catalyst {catalyst_id} not in reaction_catalysts mapping.")
 				continue
 			for reaction_id in catalyst_id_to_reaction_ids_dict[catalyst_id]:
 				pair_reaction_ids.append(reaction_id)
 				pair_catalyst_ids.append(catalyst_id)
 
-		# Warn on and record reaction IDs that have missing catalyst coverage, i.e. other catalysts not in this essential set
+		# Drop reactions whose catalyst set is only partly covered: if one of
+		# the enzymes that can drive a reaction is not in the selected set,
+		# the flux cannot be attributed to the ones that are. Measured
+		# against the selected set, so widening the selection widens coverage
+		# here too rather than silently keeping the old filter.
 		reaction_id_to_idx = {r: i for i, r in enumerate(listener_fba_reaction_ids)}
 		catalyst_id_to_idx = {c: i for i, c in enumerate(listener_catalyst_ids)}
 
 		reactions_to_filter_out = set()
-		unique_essential_reaction_ids = set(pair_reaction_ids)
-		for reaction_id in unique_essential_reaction_ids:
+		for reaction_id in set(pair_reaction_ids):
 			all_cats = reaction_id_to_catalyst_ids_dict.get(reaction_id, [])
-			essential_cat_count = sum(
-				1 for c in all_cats if c in below_line_essential_ids)
-			if len(all_cats) > 1 and essential_cat_count < len(all_cats):
+			covered = sum(1 for c in all_cats if c in selected_catalyst_ids)
+			if len(all_cats) > 1 and covered < len(all_cats):
 				reactions_to_filter_out.add(reaction_id)
 		print(
-			"Reactions with multiple catalysts where not all are below-line essential "
+			"Reactions with multiple catalysts where not all are in the selected set "
 			f"(filtered out): {len(reactions_to_filter_out)}")
 
 		# Resolve indexes, filtering out problematic reactions

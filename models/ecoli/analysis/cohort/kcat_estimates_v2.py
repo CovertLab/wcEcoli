@@ -1,9 +1,10 @@
 """
-v2 distribution analysis for below-line essential reaction-catalyst kcats.
+v2 distribution analysis for reaction-catalyst kcats.
 
-For every (reaction, catalyst) pair that the existing kcat_estimations.py would
-analyse, accumulate the distribution of four quantities across all post-burn-in
-cells in the cohort:
+For every (reaction, catalyst) pair that kcat_estimations.py would analyse --
+the two share RESTRICT_TO_BELOW_LINE_ESSENTIAL, so both cover every catalyst
+the FBA listener reports unless that flag is turned back on -- accumulate the
+distribution of four quantities across all post-burn-in cells in the cohort:
 
 	* kcat estimate     (flux / enzyme concentration; 1/s)
 	* reaction flux     (mmol/g DCW/h)
@@ -96,6 +97,12 @@ PLOT_STYLES_ENABLED = ('logy_rug',)
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
 	os.path.dirname(os.path.abspath(__file__))))))
+# Which catalysts get a kcat estimate. Kept in step with
+# kcat_estimations.py and kcat_estimates_v2_with_estimators.py: True is the
+# original below-line essential subset, False (the default since 2026-12-18)
+# is every catalyst the FBA listener reports.
+RESTRICT_TO_BELOW_LINE_ESSENTIAL = False
+
 below_line_directory = os.path.join(
 	_REPO_ROOT, "reconstruction", "ecoli", "scripts",
 	"new_gene_below_line_proteome_ids")
@@ -317,12 +324,15 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 				catalyst_id_to_reaction_ids_dict.setdefault(cid, []).append(
 					reaction_id)
 
-		below_line_essential_catalyst_ids_unique = list(
-			set(below_line_essential_ids) & set(listener_catalyst_ids))
+		if RESTRICT_TO_BELOW_LINE_ESSENTIAL:
+			selected_catalyst_ids = set(below_line_essential_ids) & set(
+				listener_catalyst_ids)
+		else:
+			selected_catalyst_ids = set(listener_catalyst_ids)
 
 		pair_reaction_ids = []
 		pair_catalyst_ids = []
-		for catalyst_id in below_line_essential_catalyst_ids_unique:
+		for catalyst_id in sorted(selected_catalyst_ids):
 			if catalyst_id not in catalyst_id_to_reaction_ids_dict:
 				print(f"Warning: catalyst {catalyst_id} not in "
 					f"reaction_catalysts mapping.")
@@ -339,9 +349,9 @@ class Plot(cohortAnalysisPlot.CohortAnalysisPlot):
 		reactions_to_filter_out = set()
 		for reaction_id in set(pair_reaction_ids):
 			all_cats = reaction_id_to_catalyst_ids_dict.get(reaction_id, [])
-			essential_cat_count = sum(
-				1 for c in all_cats if c in below_line_essential_ids)
-			if len(all_cats) > 1 and essential_cat_count < len(all_cats):
+			covered = sum(
+				1 for c in all_cats if c in selected_catalyst_ids)
+			if len(all_cats) > 1 and covered < len(all_cats):
 				reactions_to_filter_out.add(reaction_id)
 		print(f"Reactions with mixed catalyst sets (filtered out): "
 			f"{len(reactions_to_filter_out)}")

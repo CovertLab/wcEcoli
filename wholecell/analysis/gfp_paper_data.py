@@ -42,7 +42,7 @@ What counts as a lineage surviving
 A lineage survives if its last analysis generation (ANALYSIS_LAST_GEN) both
 exists and divided. Design means use surviving lineages only, so a design
 that lost lineages is biased slightly toward its healthier ones. A design that
-lost more than FAILED_LINEAGE_FRACTION of its lineages is flagged `failed` and
+lost at least FAILED_LINEAGE_COUNT of its lineages is flagged `failed` and
 drawn hollow (gfp_paper_style.design_scatter); the flag is for display only,
 and fits use every design.
 
@@ -286,16 +286,22 @@ def design_of(batch_dir: str, metadata: dict, variant: int
 		only when no description was recorded; when the two disagree (the
 		list was edited for a later batch) the recorded design wins, with a
 		warning.
+	- new_gene_internal_shift_with_kcat: a GFP design list crossed with
+		kcat settings, decoded through that variant's own index layout.
 	"""
 	design_index = variant % 1000
 	if design_index == CONTROL_VARIANT:
 		return 0.0, 0.0
 	name = metadata.get('variant', '')
 	if name == 'new_gene_internal_shift_with_kcat':
+		# M2 is a GFP design list crossed with kcat settings, not a
+		# factorial, so decode through the variant's own layout. The kcat
+		# half of the index does not affect the design.
 		from models.ecoli.sim.variants.new_gene_internal_shift_with_kcat \
-			import WILDTYPE_CONTROL_INDEX
-		if design_index == WILDTYPE_CONTROL_INDEX:
-			return 0.0, 0.0
+			import GFP_DESIGNS, decode
+		gfp_index, _kcat_index = decode(design_index)
+		expression, trl_eff = GFP_DESIGNS[gfp_index]
+		return float(expression), float(trl_eff)
 
 	if name == 'new_gene_design_list':
 		from models.ecoli.sim.variants.new_gene_design_list import (
@@ -875,8 +881,7 @@ def _ci95(values) -> float:
 def design_table(lineages: pd.DataFrame, gene: GeneInfo) -> pd.DataFrame:
 	"""
 	One row per design: means over surviving lineages, with a 95% CI on
-	relative growth, the survival counts and the `failed` flag (more than
-	FAILED_LINEAGE_FRACTION of lineages lost) the hollow markers need.
+	relative growth, the survival counts and the `failed` flag (at least FAILED_LINEAGE_COUNT lineages lost) the hollow markers need.
 
 	Ratios are again recomputed from mean raw quantities.
 	"""
@@ -906,16 +911,15 @@ def design_table(lineages: pd.DataFrame, gene: GeneInfo) -> pd.DataFrame:
 
 def lost_too_many(n_total, n_survived):
 	"""
-	Whether a design lost more than FAILED_LINEAGE_FRACTION of its lineages.
+	Whether a design lost at least FAILED_LINEAGE_COUNT lineages.
 
 	Elementwise on arrays or Series; the one rule every panel marks designs
-	by.
+	by. A count rather than a fraction, so a design is marked for losing two
+	lineages whether it ran 6 seeds or 20.
 	"""
 	n_total = np.asarray(n_total, dtype=float)
 	n_lost = n_total - np.asarray(n_survived, dtype=float)
-	with np.errstate(divide='ignore', invalid='ignore'):
-		return (n_total > 0) & (n_lost / n_total
-			> C.FAILED_LINEAGE_FRACTION)
+	return (n_total > 0) & (n_lost >= C.FAILED_LINEAGE_COUNT)
 
 
 def lost_designs(designs: pd.DataFrame) -> str:

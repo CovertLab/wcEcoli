@@ -3,8 +3,7 @@ GFP made per cell per hour against GFP's share of the proteome.
 
 # Figure 6D
 
-One point per design, coloured by RBS strength, hollow where more than
-FAILED_LINEAGE_FRACTION of its lineages failed. GFP made per cell per hour is the protein copies a cell must make to
+One point per design, coloured by RBS strength, hollow where at least FAILED_LINEAGE_COUNT of its lineages failed. GFP made per cell per hour is the protein copies a cell must make to
 hold its GFP level while growing: GFP monomers x (growth rate + GFP
 degradation rate), window means over surviving lineages. The gfp translation
 initiation rate is recorded in the sidecar as an independent check.

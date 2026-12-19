@@ -154,7 +154,10 @@ class TestLineages(unittest.TestCase):
 
 	def test_design_uses_survivors_only(self):
 		designs = D.design_table(self.lineages, GENE).set_index('variant')
-		self.assertTrue(designs.loc[5, 'failed'])
+		# Variant 5 lost one of two lineages, which is below the marking
+		# threshold of FAILED_LINEAGE_COUNT, but its mean still uses the
+		# survivor only -- marking and averaging are separate rules.
+		self.assertFalse(designs.loc[5, 'failed'])
 		self.assertEqual(designs.loc[5, 'n_lineages_survived'], 1)
 		self.assertAlmostEqual(designs.loc[5, 'relative_growth_rate'], 0.5)
 		self.assertFalse(designs.loc[0, 'failed'])
@@ -165,10 +168,16 @@ class TestLineages(unittest.TestCase):
 		self.assertIsNone(D.representative_seed(self.lineages, 99))
 
 	def test_marking_threshold(self):
-		# At FAILED_LINEAGE_FRACTION = 0 any loss is marked; a design that
-		# lost nothing, and one that was never run, are not.
-		marked = D.lost_too_many([35, 35, 5, 5, 0], [34, 33, 4, 5, 0])
-		self.assertEqual(list(marked), [True, True, True, False, False])
+		from wholecell.analysis import gfp_paper_constants as C
+		# A design is marked once it loses FAILED_LINEAGE_COUNT lineages.
+		# The rule is a count, so it does not depend on how many seeds the
+		# design ran: one loss out of 35 and one out of 5 are both unmarked,
+		# two losses are marked either way. A design that lost nothing, and
+		# one that was never run, are never marked.
+		self.assertEqual(C.FAILED_LINEAGE_COUNT, 2)
+		marked = D.lost_too_many([35, 35, 5, 5, 5, 0], [34, 33, 4, 3, 5, 0])
+		self.assertEqual(list(marked),
+			[False, True, False, True, False, False])
 		self.assertTrue(D.lost_too_many(35, 0))
 
 
@@ -320,8 +329,41 @@ class TestGridAgreement(unittest.TestCase):
 		self.assertEqual(C.NEW_GENE_TRANSLATION_EFFICIENCY_VALUES,
 			N.NEW_GENE_TRANSLATION_EFFICIENCY_VALUES)
 
-	def test_kcat_variant_wildtype_index_is_past_the_grid(self):
-		from models.ecoli.sim.variants import new_gene_internal_shift_with_kcat
-		from wholecell.analysis import gfp_paper_constants as C
-		self.assertEqual(new_gene_internal_shift_with_kcat.WILDTYPE_CONTROL_INDEX,
-			C.n_variants())
+	def test_kcat_variant_index_layout(self):
+		"""M2 lays out GFP designs x kcat settings and decodes back."""
+		from models.ecoli.sim.variants import (
+			new_gene_internal_shift_with_kcat as M2)
+		self.assertEqual(M2.N_VARIANTS,
+			len(M2.GFP_DESIGNS) * len(M2.KCAT_SETTINGS))
+		seen = set()
+		for index in range(M2.N_VARIANTS):
+			gfp_index, kcat_index = M2.decode(index)
+			self.assertEqual(
+				index, gfp_index * len(M2.KCAT_SETTINGS) + kcat_index)
+			seen.add((gfp_index, kcat_index))
+		self.assertEqual(len(seen), M2.N_VARIANTS)
+		for bad in (-1, M2.N_VARIANTS):
+			with self.assertRaises(ValueError):
+				M2.decode(bad)
+		# Variant 0 must be the plain control: no GFP and no kcat bound.
+		self.assertEqual(M2.decode(0), (0, 0))
+		self.assertEqual(M2.GFP_DESIGNS[0], (0, 0))
+		self.assertIsNone(M2.KCAT_SETTINGS[0])
+
+	def test_kcat_arms_are_comparable(self):
+		"""M2's tightness levels must be a subset of M1's, or Figure 4H
+		would be comparing the wildtype and GFP arms at different bounds."""
+		from models.ecoli.sim.variants import kcat_estimate_scale as M1
+		from models.ecoli.sim.variants import (
+			new_gene_internal_shift_with_kcat as M2)
+		bounded = [m for m in M2.KCAT_SETTINGS if m is not None]
+		self.assertTrue(set(bounded) <= set(M1.MULTIPLIERS),
+			'M2 settings %s are not all in M1 %s'
+			% (bounded, M1.MULTIPLIERS))
+
+	def test_kcat_gfp_designs_hold_the_promoter_fixed(self):
+		"""Figure 4 is about translational demand, so only RBS may vary."""
+		from models.ecoli.sim.variants import (
+			new_gene_internal_shift_with_kcat as M2)
+		promoters = {expression for expression, _ in M2.GFP_DESIGNS[1:]}
+		self.assertEqual(promoters, {8})
