@@ -2,6 +2,13 @@
 Measure how much of the new gene's per-copy transcription rate is set by the
 model's built-in dosage normalisation, rather than emerging from the run.
 
+Requires sim output written BEFORE 2026-12-19: the RnaSynthProb columns
+`basal_prob_ppgpp_synth_prob`
+were temporary debugging listeners and have been removed, because they were
+~121 MB per cell (13% of the archive) and nothing in the paper read them.
+Batches B1, B2, W, decaytestA/B and smoke still carry them, so this script
+works on those; it will not work on M1, M2, B1_v2 or B2_v2.
+
 Why this exists
 ---------------
 `transcript_initiation` does not use a free per-promoter rate. When ppGpp

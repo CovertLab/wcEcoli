@@ -120,8 +120,6 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 			# Get attributes of promoters
 			TU_index, bound_TF = self.promoters.attrs("TU_index", "bound_TF")
 
-			self.basal_prob_orig = self.basal_prob.copy()
-
 			if self.ppgpp_regulation:
 				cell_mass = self.readFromListener("Mass", "cellMass") * units.fg
 				cell_volume = cell_mass / self.cell_density
@@ -132,12 +130,10 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 					tau_override=self.frozen_expectation_tau)
 				# print("\nIn transcript_initiation calculateRequest")
 				# print("ppGpp concentration:", ppgpp_conc)
-				self.basal_prob_synth_prob = basal_prob.copy()
 				if self.trna_attenuation:
 					# print("Attenuated RNA Indices: ", self.attenuated_rna_indices)
 					# print("Attenuation Adjustments: ", self.attenuation_adjustments)
 					basal_prob[self.attenuated_rna_indices] += self.attenuation_adjustments
-				self.basal_prob_attenuation = basal_prob.copy()
 				self.fracActiveRnap = self.get_rnap_active_fraction_from_ppGpp(ppgpp_conc)
 				ppgpp_scale = basal_prob[TU_index]
 				ppgpp_scale[ppgpp_scale == 0] = 1  # Use original delta prob if no ppGpp basal prob
@@ -146,8 +142,6 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 				basal_prob = self.basal_prob
 				self.fracActiveRnap = self.fracActiveRnapDict[current_media_id]
 				ppgpp_scale = 1
-
-			self.basal_prob_updated = basal_prob.copy()
 
 			# Calculate probabilities of the RNAP binding to each promoter
 			self.promoter_init_probs = (basal_prob[TU_index] + ppgpp_scale *
@@ -232,19 +226,6 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 		target_TU_synth_probs = TU_to_promoter.dot(self.promoter_init_probs)
 		self.writeToListener(
 			"RnaSynthProb", "target_rna_synth_prob", target_TU_synth_probs)
-
-		self.writeToListener(
-			"RnaSynthProb", "basal_prob_orig", self.basal_prob_orig)
-		self.writeToListener(
-			"RnaSynthProb", "basal_prob_updated", self.basal_prob_updated)
-		self.writeToListener(
-			"RnaSynthProb", "basal_prob_attenuation", self.basal_prob_attenuation)
-		# self.writeToListener(
-		# 	"RnaSynthProb", "attenuated_rna_indices", self.attenuated_rna_indices)
-		# self.writeToListener(
-		# 	"RnaSynthProb", "attenuation_adjustments", self.attenuation_adjustments)
-		self.writeToListener(
-			"RnaSynthProb", "basal_prob_ppgpp_synth_prob", self.basal_prob_synth_prob)
 
 		# Calculate RNA polymerases to activate based on probabilities
 		# Note: ideally we should be using the actual TU synthesis probabilities

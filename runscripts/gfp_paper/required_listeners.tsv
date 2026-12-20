@@ -26,9 +26,6 @@ RnaSynthProb	max_p	3D 3E	RNAP spacing cap
 RnaSynthProb	tu_is_overcrowded	3D 3E	drives the D3 artifact check
 RnaSynthProb	promoter_copy_number	3D 5E	gene dosage
 RnaSynthProb	gene_copy_number	5B 5C 5D 5G
-RnaSynthProb	basal_prob_ppgpp_synth_prob	5D	rpoC event-anchored analysis
-RnaSynthProb	basal_prob_orig	5D
-RnaSynthProb	basal_prob_updated	5D
 RnapData	rnaInitEvent	5D 6C 6D
 RnapData	rna_init_event_per_cistron	3C 5G 6C	per-cistron initiation, 1 s resolution
 RnapData	active_rnap_coordinates	3D supplement	NaN-padded positions of every active RNAP; large but only ~11 MB per generation

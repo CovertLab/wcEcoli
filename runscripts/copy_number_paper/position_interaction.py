@@ -24,6 +24,12 @@ timesteps:
                    L1-normalised share of ONE transcription unit, already a
                    per-TU quantity. Pinned, it should be position-independent;
                    that is the fix working, and this is the column to check it on
+                   NOTE: this column only exists in batches run between
+                   2025-10-08, when it was added, and 2026-12-19, when it was
+                   removed as a temporary debugging listener (~121 MB/cell with
+                   the other basal_prob columns). Outside that window this
+                   script exits with an error naming the column, rather than
+                   quietly returning an empty table.
   init_rate        realised RnapData/rnaInitEvent per TIMESTEP
   init_per_copy    init_rate / n_copies -- realised initiations per promoter per
                    timestep. The quantity to compare between positions
@@ -114,6 +120,11 @@ IGNORE_FIRST_N_GENS = 16
 # efficiency, which transcribes but imposes no ribosome load.
 MIN_BURDEN_VARIANT = 1
 MAX_BURDEN_VARIANT = 7
+
+# The column the WT-pin check rests on. Removed from the RnaSynthProb listener
+# on 2026-12-19, so batches written after that date do not carry it and this
+# script refuses to run on them rather than reporting an empty table.
+BASAL_COLUMN = 'basal_prob_ppgpp_synth_prob'
 
 
 def _sem(values):
@@ -229,8 +240,27 @@ def _measure(ap, variant, generations, tu_ids, monomer_ids):
 		print('  variant %d: no cell with a readable RnaSynthProb; skipping.'
 			% variant)
 		return None
-	synth_ids = TableReader(os.path.join(
-		synth_cell, 'simOut', 'RnaSynthProb')).readAttribute('rnaIds')
+	synth_table = TableReader(os.path.join(
+		synth_cell, 'simOut', 'RnaSynthProb'))
+	synth_ids = synth_table.readAttribute('rnaIds')
+
+	# basal_prob_ppgpp_synth_prob was removed from the RnaSynthProb listener on
+	# 2026-12-19. It is the column the pin check rests on, and it is read below
+	# with ignore_exception=True, which would turn a missing column into an
+	# empty array and then a silent `return None` for every variant -- an empty
+	# interaction table with no explanation. Fail here instead.
+	if BASAL_COLUMN not in synth_table.columnNames():
+		raise SystemExit(
+			'%s has no RnaSynthProb/%s.\n'
+			'This script checks the WT pin on that column, so there is no\n'
+			'meaningful result without it. The column exists only in batches\n'
+			'run between 2025-10-08, when it was added, and 2026-12-19, when it\n'
+			'was removed as a temporary debugging listener; this batch is\n'
+			'outside that window. Either analyse a batch from inside it, or\n'
+			're-run with the column restored in\n'
+			'models/ecoli/listeners/rna_synth_prob.py and\n'
+			'models/ecoli/processes/transcript_initiation.py.'
+			% (synth_cell, BASAL_COLUMN))
 
 	rnap_cell = first_cell_with_table(cell_paths, 'RnapData')
 	rnap_ids = TableReader(os.path.join(
@@ -243,9 +273,10 @@ def _measure(ap, variant, generations, tu_ids, monomer_ids):
 	if synth_idx.size == 0:
 		return None
 
+	# No ignore_exception here: the column's presence is checked above, so any
+	# failure now is a real read error and should surface, not be swallowed.
 	basal = read_stacked_columns(cell_paths, 'RnaSynthProb',
-		'basal_prob_ppgpp_synth_prob', ignore_exception=True,
-		fun=_mean_of(synth_idx))
+		BASAL_COLUMN, fun=_mean_of(synth_idx))
 	copies = read_stacked_columns(cell_paths, 'RnaSynthProb',
 		'promoter_copy_number', ignore_exception=True,
 		fun=_mean_of(synth_idx))
