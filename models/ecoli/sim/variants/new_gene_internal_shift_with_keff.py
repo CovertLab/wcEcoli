@@ -19,7 +19,11 @@ move only the ribosome binding site, because Figure 4 is about translational
 demand and moving transcription at the same time would confound it. The
 designs are listed explicitly rather than taken from the factorial grid, as
 in new_gene_design_list, so this batch does not depend on the state of
-NEW_GENE_TRANSLATION_EFFICIENCY_VALUES.
+NEW_GENE_TRANSLATION_EFFICIENCY_VALUES. They are also APPLIED from this
+module's own list, by _induce_design -- an index handed to
+new_gene_design_list.induce_new_gene_design would be read against
+NEW_GENE_DESIGNS, a different ladder, and the batch would run designs its
+own metadata did not describe.
 
 k_eff settings are the untightened control plus max(v2_gap, v2_smoothed_max)
 at 100%, 60% and 20%. Those three are a subset of the M1 ladder, so the GFP
@@ -36,8 +40,9 @@ Modifies:
 	sim_data.external_state.current_timeline_id
 	sim_data.process.metabolism.selected_keff_estimates (when bounded)
 
-Modifies (after shift):
-	as new_gene_design_list.induce_new_gene_design
+Modifies (after shift), via _induce_design:
+	sim_data.adjust_new_gene_final_expression
+	sim_data.process.translation.translation_efficiencies_by_monomer
 
 Expected variant indices (int, non-negative):
 	0-23, decoded as above. A media condition may be selected as in
@@ -48,13 +53,11 @@ from models.ecoli.sim.variants.keff_estimate_scale import (
 	ESTIMATOR_NAME,
 	recommended_estimates,
 )
-from models.ecoli.sim.variants.new_gene_design_list import (
-	induce_new_gene_design,
-)
 from models.ecoli.sim.variants.new_gene_internal_shift import (
 	CONTROL_OUTPUT,
 	NEW_GENE_INDUCTION_GEN,
 	condition,
+	determine_new_gene_ids_and_indices,
 )
 
 # (expression factor, translation efficiency), same meanings as
@@ -122,6 +125,30 @@ def new_gene_internal_shift_with_keff_print_variant(index):
 	return '%s, %s' % (gfp, keff)
 
 
+def _induce_design(sim_data, gfp_index):
+	"""
+	Apply GFP_DESIGNS[gfp_index] at the induction generation.
+
+	Deliberately NOT new_gene_design_list.induce_new_gene_design: that takes
+	an index into NEW_GENE_DESIGNS, which is a different ladder. Delegating to
+	it would run that list's design while this module's description string and
+	gfp_paper_data.design_of both reported GFP_DESIGNS -- the batch would be
+	silently mislabelled rather than merely different.
+	"""
+	expression, trl_eff = GFP_DESIGNS[gfp_index]
+	expression_factor = 0 if gfp_index == 0 else 10 ** (expression - 1)
+
+	(_mRNA_ids, new_gene_indices, _monomer_ids,
+		new_gene_monomer_indices) = determine_new_gene_ids_and_indices(sim_data)
+
+	for gene_index, monomer_index in zip(
+			new_gene_indices, new_gene_monomer_indices):
+		sim_data.adjust_new_gene_final_expression(
+			[gene_index], [expression_factor])
+		sim_data.process.translation.translation_efficiencies_by_monomer[
+			monomer_index] = trl_eff
+
+
 def _apply_keff(sim_data, multiplier):
 	"""Set the k_eff upper bounds, or leave sim_data untouched if unbounded."""
 	if multiplier is None:
@@ -141,7 +168,7 @@ def new_gene_internal_shift_with_keff(sim_data, index):
 	Apply one (GFP design, k_eff setting) pair.
 
 	The GFP design is held knocked out through the wildtype generations and
-	induced at NEW_GENE_INDUCTION_GEN, as in new_gene_design_list. The k_eff
+	induced at NEW_GENE_INDUCTION_GEN by _induce_design. The k_eff
 	bound, when there is one, applies from the first generation, so the
 	cells are at steady state under it before induction.
 	"""
@@ -155,7 +182,7 @@ def new_gene_internal_shift_with_keff(sim_data, index):
 	setattr(sim_data, 'internal_shift_dict', {})
 	if gfp_index != 0 and NEW_GENE_INDUCTION_GEN != -1:
 		sim_data.internal_shift_dict[NEW_GENE_INDUCTION_GEN] = [
-			(induce_new_gene_design, gfp_index)]
+			(_induce_design, gfp_index)]
 
 	if gfp_index == 0 and multiplier is None:
 		return CONTROL_OUTPUT, sim_data

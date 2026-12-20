@@ -367,3 +367,47 @@ class TestGridAgreement(unittest.TestCase):
 			new_gene_internal_shift_with_keff as M2)
 		promoters = {expression for expression, _ in M2.GFP_DESIGNS[1:]}
 		self.assertEqual(promoters, {8})
+
+	def test_keff_applies_its_own_gfp_designs(self):
+		"""
+		M2 must induce from its own GFP_DESIGNS, not by handing the index to
+		new_gene_design_list.induce_new_gene_design.
+
+		The two ladders differ from index 2 on, and both the variant's
+		description string and gfp_paper_data.design_of read GFP_DESIGNS, so
+		delegating would run one design while reporting another -- a silently
+		mislabelled batch rather than a visibly wrong one.
+		"""
+		import inspect
+		from models.ecoli.sim.variants import (
+			new_gene_design_list as DL,
+			new_gene_internal_shift_with_keff as M2)
+
+		# The premise: the ladders really are different, so the distinction
+		# matters. If they are ever reconciled this assert should be revisited.
+		shared = min(len(M2.GFP_DESIGNS), len(DL.NEW_GENE_DESIGNS))
+		self.assertNotEqual(
+			list(M2.GFP_DESIGNS[:shared]), list(DL.NEW_GENE_DESIGNS[:shared]),
+			'GFP_DESIGNS and NEW_GENE_DESIGNS now agree; this test assumed'
+			' they differ')
+
+		# Check code tokens, not raw text: the docstrings legitimately explain
+		# why the delegating call is not used, and naming it there is fine.
+		import ast
+		tree = ast.parse(inspect.getsource(M2))
+		names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+		names |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+		for node in ast.walk(tree):
+			if isinstance(node, ast.ImportFrom):
+				names |= {a.asname or a.name for a in node.names}
+		self.assertNotIn(
+			'induce_new_gene_design', names,
+			'M2 must not delegate induction to new_gene_design_list')
+		self.assertIn('_induce_design', names)
+
+		# The scheduled callable reads GFP_DESIGNS, not the other ladder.
+		induce = ast.parse(inspect.getsource(M2._induce_design))
+		induce_names = {n.id for n in ast.walk(induce)
+			if isinstance(n, ast.Name)}
+		self.assertIn('GFP_DESIGNS', induce_names)
+		self.assertNotIn('NEW_GENE_DESIGNS', induce_names)
