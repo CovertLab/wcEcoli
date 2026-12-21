@@ -2348,6 +2348,16 @@ class Transcription(object):
 
 		growth = self._growth_from_ppgpp(ppgpp * PPGPP_CONC_UNITS)
 		tau = np.log(2) / growth / 60
+		# TODO: this loss assumes each RNA decays at deg_rate, but in the sim
+		# rna_degradation scales decay by the current endoRNase capacity
+		# relative to the capacity the Km values were fit at (basal). That
+		# scale is close to 1 at basal, but decay runs slower than deg_rate in
+		# rich and faster in acetate and succinate, so this conversion misses
+		# its target expression outside basal. In the slow media the faster
+		# decay may partly hide a synthesis excess. Consdier using the
+		# endoRNase capacity the ParCa expects at this ppGpp, rather than
+		# deg_rate alone (which ignores the scaling) or the live endoRNase
+		# count (which would cancel the effect of RNase perturbations) instead.
 		loss = growth + self.rna_data['deg_rate'].asNumber(1 / units.s)
 		# Use the wildtype replication coordinates that were used to calculate
 		# exp_free and exp_ppgpp, instead of coordinates that can be adjusted
@@ -2357,6 +2367,14 @@ class Transcription(object):
 
 		# Return values
 		factor = loss / n_avg_copy
+		# TODO: expression is interpolated between the two ParCa anchors
+		# (with_aa and basal) linearly in f_ppgpp, which saturates at high
+		# ppGpp (succinate and acetate sit only slightly past basal in f_ppgpp
+		# but far past it in growth rate). So slow media barely move past basal
+		# expression (for example, the r-protein share falls much less from
+		# basal to acetate than Bremer & Dennis (2008) report). Consider
+		# interpolating in the growth rate from _growth_from_ppgpp instead,
+		# and check how many TUs then hit the exp < 0 clamp.
 		prob = normalize((self.exp_free * (1 - f_ppgpp) + self.exp_ppgpp * f_ppgpp) * factor)
 
 		if balanced_rRNA_prob:

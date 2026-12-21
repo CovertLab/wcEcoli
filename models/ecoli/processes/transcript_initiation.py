@@ -139,7 +139,13 @@ class TranscriptInitiation(wholecell.processes.process.Process):
 		current_media_id = self._external_states['Environment'].current_media_id
 
 		if self.full_chromosomes.total_count() > 0:
-			# Get attributes of promoters
+			## Get attributes of promoters
+			# Note: with ppGpp regulation on, synthesis probabilities come from
+			# the ppGpp curve here and in the initial state, by design (the
+			# ppGpp model replaced per-condition parameters, see Ahn-Horst et al.
+			# 2022). The ParCa still fits rna_expression[condition] and
+			# rna_synth_prob[condition] for every condition, but ppGpp sims do
+			# not actually use them.
 			TU_index, bound_TF = self.promoters.attrs("TU_index", "bound_TF")
 
 			if self.ppgpp_regulation:
