@@ -13,6 +13,8 @@ from scipy.sparse import csr_matrix
 import sympy as sp
 
 from reconstruction.ecoli.dataclasses.getter_functions import EXCLUDED_RNA_TYPES
+from reconstruction.ecoli.dataclasses.growth_rate_dependent_parameters import (
+	fraction_active_rnap)
 from wholecell.sim.simulation import MAX_TIME_STEP
 from wholecell.utils import data, fitting, units
 from wholecell.utils.fast_nonnegative_least_squares import fast_nnls
@@ -239,6 +241,19 @@ class Transcription(object):
 			np.linalg.lstsq(A, fraction_active, rcond=None)[0])
 		assert 0 < self.fraction_active_rnap_bound < 1
 		assert 0 < self.fraction_active_rnap_free < 1
+
+		# Store the doubling-time curve that the ParCa uses for
+		# rnapFractionActiveDict and the RNAP target, so the sim can evaluate
+		# the same curve at the doubling time it recovers from ppGpp (see
+		# get_rnap_active_fraction_from_ppGpp). The curve's parameters are
+		# stored here rather than read from sim_data at run time, because
+		# Transcription cannot hold a reference to sim_data (see the note in
+		# synth_prob_from_ppgpp). The CubicSpline in these parameters already
+		# pickles as part of sim_data.growth_rate_parameters, so storing it
+		# here is safe. fraction_active_rnap_bound and fraction_active_rnap_free
+		# above are no longer used by the sim.
+		self._rnap_active_fraction_params = (
+			sim_data.growth_rate_parameters.RNAP_active_fraction_params)
 
 
 	def _build_oric_terc_coordinates(self, raw_data, sim_data):
@@ -2350,8 +2365,30 @@ class Transcription(object):
 		return prob, factor
 
 	def get_rnap_active_fraction_from_ppGpp(self, ppgpp):
-		f_ppgpp = self.fraction_rnap_bound_ppgpp(ppgpp)
-		return self.fraction_active_rnap_bound * f_ppgpp + self.fraction_active_rnap_free * (1 - f_ppgpp)
+		"""
+		Calculates the fraction of RNAP that is active at a given ppGpp
+		concentration. It recovers the doubling time from ppGpp with
+		_growth_from_ppgpp and evaluates the same curve the ParCa uses
+		(growth_rate_dependent_parameters.fraction_active_rnap), so the sim
+		and the ParCa agree whenever ppGpp is at a condition's expected level.
+
+		Args:
+			ppgpp (float with mol / volume units): concentration of ppGpp
+
+		Returns:
+			float: fraction of RNAP that is active
+		"""
+		growth = self._growth_from_ppgpp(ppgpp)
+		if growth > 0:
+			doubling_time = units.min * (np.log(2) / growth / 60)
+		else:
+			# Zero or negative growth is treated as an infinite doubling time,
+			# which gives the curve's no-growth limit. _growth_from_ppgpp
+			# always returns a positive growth rate (it uses an exponential
+			# tail at high ppGpp), so this branch only matters if that changes.
+			doubling_time = units.min * np.inf
+		return float(fraction_active_rnap(
+			doubling_time, self._rnap_active_fraction_params))
 
 	def _build_new_gene_data(self, raw_data, sim_data):
 		"""
