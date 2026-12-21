@@ -26,8 +26,8 @@ timesteps:
                    that is the fix working, and this is the column to check it on
                    NOTE: this column only exists in batches run between
                    2025-10-08, when it was added, and 2026-12-19, when it was
-                   removed as a temporary debugging listener (~121 MB/cell with
-                   the other basal_prob columns). Outside that window this
+                   removed as a temporary debugging listener (the four
+                   basal_prob columns were ~259 MB/cell, 26% of a cell). Outside that window this
                    script exits with an error naming the column, rather than
                    quietly returning an empty table.
   init_rate        realised RnapData/rnaInitEvent per TIMESTEP

@@ -6,7 +6,7 @@ RNAP and ribosome counts, and ppGpp concentration.
 Requires sim output written BEFORE 2026-12-19: the RnaSynthProb columns
 `basal_prob_orig` and `basal_prob_updated`
 were temporary debugging listeners and have been removed, because they were
-~121 MB per cell (13% of the archive) and nothing in the paper read them.
+~259 MB per cell, 26% of it, and nothing in the paper read them.
 Batches B1, B2, W, decaytestA/B and smoke still carry them, so this script
 works on those; it will not work on M1, M2, B1_v2 or B2_v2.
 """

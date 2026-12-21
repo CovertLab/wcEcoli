@@ -75,18 +75,13 @@ class Metabolism(object):
 		values below this threshold are treated as noise from reactions that
 		carried near-zero flux in the reference simulations.
 
-		Quantile labels: 'median', 'p05', 'p10', 'p90', 'p95', 'p99', 'p999',
-		'max', 'smoothed_max', 'smoothed_max_buffered',
-		'v2_gap', 'v2_smoothed_max', 'v2_drop_top_20'.
+		Labels: 'max', 'smoothed_max', 'smoothed_max_buffered',
+		'v2_gap', 'v2_smoothed_max', 'v2_drop_top_20'. The plain percentile
+		tables (median, p05-p999) were dropped on 2026-12-20: nothing read
+		them, and their values were unusable below k_eff ~ 1e-3 because they
+		were recovered from a histogram floored at 1e-3.
 		"""
 		sources = {
-			'median': raw_data.keff_estimates.keff_estimates_median,
-			'p05':    raw_data.keff_estimates.keff_estimates_p05,
-			'p10':    raw_data.keff_estimates.keff_estimates_p10,
-			'p90':    raw_data.keff_estimates.keff_estimates_p90,
-			'p95':    raw_data.keff_estimates.keff_estimates_p95,
-			'p99':    raw_data.keff_estimates.keff_estimates_p99,
-			'p999':   raw_data.keff_estimates.keff_estimates_p999,
 			'max':          raw_data.keff_estimates.keff_estimates_max,
 			'smoothed_max': raw_data.keff_estimates.keff_estimates_smoothed_max,
 			'smoothed_max_buffered': raw_data.keff_estimates.keff_estimates_smoothed_max_buffered,
