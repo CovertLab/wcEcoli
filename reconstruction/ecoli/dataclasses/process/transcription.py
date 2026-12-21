@@ -6,7 +6,6 @@ TODO: handle ppGpp and DksA-ppGpp regulation separately
 """
 
 from functools import cache
-from typing import cast
 
 import numpy as np
 
@@ -23,6 +22,15 @@ from wholecell.utils.polymerize import polymerize
 from wholecell.utils.random import make_elongation_rates
 
 
+# Doubling time (min) past which _growth_from_ppgpp stops inverting the forward
+# ppGpp fit and switches to an exponential tail in ppGpp, matched in value and
+# slope, so growth stays positive as ppGpp approaches the fit's asymptote:
+PPGPP_INVERSE_TAU_MAX = 300.
+# Doubling time below which growth is held constant (the shortest doubling
+# time the model supports see the comment for MIN_DOUBLING_TIME_ACTIVE_RNAP in
+# reconstruction/ecoli/dataclasses/growth_rate_dependent_parameters.py). At 20,
+# it avoids unbounded growth as ppGpp approaches zero.
+PPGPP_INVERSE_TAU_MIN = 20.
 PROCESS_MAX_TIME_STEP = 2.
 RNA_SEQ_ANALYSIS = "rsem_tpm"
 PPGPP_CONC_UNITS = units.umol / units.L
@@ -101,8 +109,13 @@ class Transcription(object):
 			ppgpp_regulated_genes (ndarray[str]): cistron ID of regulated genes
 			ppgpp_fold_changes (ndarray[float]): log2 fold change for each gene
 				in ppgpp_regulated_genes
-			_ppgpp_growth_parameters: parameters for interpolate.splev
-				to estimate growth rate from ppGpp concentration
+			_ppgpp_conc_fit: forward fit of ppGpp concentration against
+				doubling time (from growth_rate_parameters), inverted by
+				_growth_from_ppgpp to estimate growth rate from ppGpp
+			_ppgpp_inverse_tail: (ppGpp at PPGPP_INVERSE_TAU_MAX, growth
+				there, decay constant) for the exponential tail
+			_ppgpp_inverse_head: (ppGpp at PPGPP_INVERSE_TAU_MIN, growth
+				there) below which growth is held constant
 		"""
 
 		def read_value(d, k):
@@ -192,16 +205,21 @@ class Transcription(object):
 			for row in raw_data.ppgpp_spot_synthesis_factors
 			}
 
-		# Predict growth rate from ppGpp level
-		# Transforms selected for good fit and to keep the growth rate positive
-		# even at high ppGpp concentrations.
-		per_dry_mass_to_per_volume = sim_data.constants.cell_density * sim_data.mass.cell_dry_mass_fraction
-		ppgpp = np.array([(d['ppGpp_conc'] * per_dry_mass_to_per_volume).asNumber(PPGPP_CONC_UNITS)
-			for d in raw_data.growth_rate_dependent_parameters])
-		growth_rates = np.log(2) / np.array([d['doublingTime'].asNumber(units.s)
-			for d in raw_data.growth_rate_dependent_parameters])
-		self._ppgpp_growth_parameters = fitting.fit_linearized_transforms(
-			ppgpp, growth_rates, x_fun=['none'], y_fun=['1/sqrt'])
+		# Predict growth rate from ppGpp level by inverting the same fit that
+		# maps doubling time to ppGpp (GrowthRateParameters.get_ppGpp_conc),
+		# so that doubling time -> ppGpp -> doubling time is an identity.
+		# This replaces an independent reverse fit over the same data, which
+		# did not invert the forward fit's saturation (136 min came back as
+		# 117 min). The reverse fit's transforms were chosen partly "to keep
+		# the growth rate positive even at high ppGpp concentrations", but an
+		# exact inverse reaches zero growth at the forward fit's asymptote, so
+		# past PPGPP_INVERSE_TAU_MAX growth decays exponentially in ppGpp
+		# instead, matched in value and slope, and stays positive.
+		self._ppgpp_conc_fit = sim_data.growth_rate_parameters._ppGpp_concentration
+		self._ppgpp_inverse_head = None
+		self._ppgpp_inverse_tail = None
+		self._set_ppgpp_inverse_bounds()
+		self._validate_growth_from_ppgpp()
 
 		if PRINT_VALUES:
 			print('Supplement value (KM): {:.1f}'
@@ -2149,6 +2167,112 @@ class Transcription(object):
 		self.KD_RelA = constants.KD_RelA_ribosome * adjustment_fraction
 		self.KI_SpoT = constants.KI_SpoT_ppGpp_degradation * adjustment_fraction
 
+	def _ppgpp_from_doubling_time(self, doubling_time):
+		"""
+		Forward fit: ppGpp (PPGPP_CONC_UNITS, unitless) at a doubling time
+		(min, unitless). Same fit as GrowthRateParameters.get_ppGpp_conc.
+		"""
+		x_units, y_units, fit_params = self._ppgpp_conc_fit
+		x = doubling_time if x_units is None else (units.min * doubling_time).asNumber(x_units)
+		y = fitting.interpolate_linearized_fit(x, *fit_params)
+		return float((y_units * y).asNumber(PPGPP_CONC_UNITS)) if units.hasUnit(y_units) else float(y)
+
+	def _doubling_time_from_ppgpp_exact(self, ppgpp):
+		"""
+		Exact analytic inverse of the forward fit: doubling time (min,
+		unitless) at a ppGpp concentration (PPGPP_CONC_UNITS, unitless).
+		Generic over the transform pair the forward fit selected. Only valid
+		between the ppGpp values at PPGPP_INVERSE_TAU_MIN and _MAX, which
+		_growth_from_ppgpp enforces.
+		"""
+		x_units, y_units, (x_transform, y_transform, slope, intercept) = self._ppgpp_conc_fit
+		y = (PPGPP_CONC_UNITS * ppgpp).asNumber(y_units) if units.hasUnit(y_units) else ppgpp
+		z = (fitting.FUNCTIONS[y_transform](y) - intercept) / slope
+		x = fitting.INVERSE_FUNCTIONS[x_transform](z)
+		return float(x if x_units is None else (x_units * x).asNumber(units.min))
+
+	def _set_ppgpp_inverse_bounds(self):
+		"""
+		Sets the ppGpp range over which the forward fit is inverted exactly,
+		the constant growth held below it, and the exponential tail above it.
+		"""
+		tau_lo = PPGPP_INVERSE_TAU_MIN
+		tau_hi = PPGPP_INVERSE_TAU_MAX
+		p_lo = self._ppgpp_from_doubling_time(tau_lo)
+		p_hi = self._ppgpp_from_doubling_time(tau_hi)
+		if not (np.isfinite(p_lo) and np.isfinite(p_hi) and 0 < p_lo < p_hi):
+			raise RuntimeError(
+				f'Forward ppGpp fit is not increasing over [{tau_lo}, {tau_hi}] min:'
+				f' {p_lo} and {p_hi} {PPGPP_CONC_UNITS}.')
+
+		# Tail: growth = g_hi * exp(-k * (ppGpp - p_hi)), with
+		# k = -(dgrowth/dppGpp) / growth at p_hi so value and slope match.
+		# growth = ln2 / tau, so k = (1 / tau) / (dppGpp/dtau).
+		delta = 1e-3 * tau_hi
+		dp_dtau = (self._ppgpp_from_doubling_time(tau_hi + delta)
+			- self._ppgpp_from_doubling_time(tau_hi - delta)) / (2 * delta)
+		if not dp_dtau > 0:
+			raise RuntimeError(
+				f'Forward ppGpp fit is not increasing at {tau_hi} min (slope {dp_dtau}).')
+		k = 1 / tau_hi / dp_dtau
+
+		g = lambda tau: np.log(2) / (60 * tau)  # 1/s from min
+		self._ppgpp_inverse_head = (p_lo, g(tau_lo))
+		self._ppgpp_inverse_tail = (p_hi, g(tau_hi), k)
+
+	def _growth_from_ppgpp(self, ppgpp):
+		"""
+		Growth rate (ln2/doubling time) at a ppGpp concentration. Inverts
+		the forward fit of ppGpp against doubling time exactly between
+		PPGPP_INVERSE_TAU_MIN and PPGPP_INVERSE_TAU_MAX, holds growth at its
+		PPGPP_INVERSE_TAU_MIN value at lower ppGpp, and decays exponentially
+		at higher ppGpp (matched in value and slope) so growth stays positive.
+
+		Args:
+			ppgpp (float with mol / volume units): concentration of ppGpp
+
+		Returns:
+			float: growth rate in 1/s, always positive
+		"""
+		p = ppgpp.asNumber(PPGPP_CONC_UNITS)
+		p_lo, g_lo = self._ppgpp_inverse_head
+		p_hi, g_hi, k = self._ppgpp_inverse_tail
+		if p <= p_lo:
+			return float(g_lo)
+		if p >= p_hi:
+			return float(g_hi * np.exp(-k * (p - p_hi)))
+		return float(np.log(2) / (60 * self._doubling_time_from_ppgpp_exact(p)))
+
+	def _validate_growth_from_ppgpp(self):
+		"""
+		Checks at fit time that doubling time -> ppGpp -> doubling time is an
+		identity over [PPGPP_INVERSE_TAU_MIN, PPGPP_INVERSE_TAU_MAX] and that
+		growth is positive and strictly decreasing in ppGpp past both ends.
+		Raises rather than letting a bad inverse reach the simulation.
+		"""
+		taus = np.linspace(PPGPP_INVERSE_TAU_MIN, PPGPP_INVERSE_TAU_MAX, 281)
+		for tau in taus:
+			p = self._ppgpp_from_doubling_time(tau)
+			back = np.log(2) / (60 * self._growth_from_ppgpp(PPGPP_CONC_UNITS * p))
+			if not abs(back - tau) <= 1e-6 * tau:
+				raise RuntimeError(
+					f'ppGpp round trip is not an identity: {tau} min -> {p:.3f}'
+					f' {PPGPP_CONC_UNITS} -> {back} min.')
+
+		p_lo, _ = self._ppgpp_inverse_head
+		p_hi, _, _ = self._ppgpp_inverse_tail
+		ppgpp = np.concatenate([
+			np.linspace(0, p_lo, 50, endpoint=False),
+			np.linspace(p_lo, p_hi, 2000, endpoint=False),
+			np.linspace(p_hi, 3 * p_hi, 500)])
+		growth = np.array([self._growth_from_ppgpp(PPGPP_CONC_UNITS * p) for p in ppgpp])
+		if not (np.all(np.isfinite(growth)) and np.all(growth > 0)):
+			raise RuntimeError('Growth from ppGpp is not finite and positive.')
+		inside = ppgpp >= p_lo
+		if not np.all(np.diff(growth[inside]) < 0):
+			raise RuntimeError('Growth from ppGpp is not strictly decreasing above'
+				f' {p_lo:.3f} {PPGPP_CONC_UNITS}.')
+
 	def fraction_rnap_bound_ppgpp(self, ppgpp):
 		"""
 		Calculates the fraction of RNAP expected to be bound to ppGpp
@@ -2207,8 +2331,7 @@ class Transcription(object):
 		ppgpp = ppgpp.asNumber(PPGPP_CONC_UNITS)
 		f_ppgpp = self.fraction_rnap_bound_ppgpp(ppgpp)
 
-		y = fitting.interpolate_linearized_fit(ppgpp, *self._ppgpp_growth_parameters)
-		growth = max(cast(float, y), 0.0)
+		growth = self._growth_from_ppgpp(ppgpp * PPGPP_CONC_UNITS)
 		tau = np.log(2) / growth / 60
 		loss = growth + self.rna_data['deg_rate'].asNumber(1 / units.s)
 		# Use the wildtype replication coordinates that were used to calculate
