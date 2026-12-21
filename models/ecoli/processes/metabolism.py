@@ -32,7 +32,7 @@ CONVERSION_UNITS = MASS_UNITS * TIME_UNITS / VOLUME_UNITS
 GDCW_BASIS = units.mmol / units.g / units.h
 OXYGEN_ID = 'OXYGEN-MOLECULE[p]'
 
-USE_KINETICS = True
+USE_KINETICS = False
 
 ## Enzyme capacity options!
 # - Note that these are intended to be used with USE_KINETICS = False
@@ -77,7 +77,7 @@ NET_REVERSE_PAIRS_IN_LISTENER = True
 # without moving the kinetic fits, smaller values only reduced them, and 1e-6
 # or more pulled kinetic reactions off their targets. 1e-7 is at GLPK's default
 # optimality tolerance (tol_dj is not set and the LP is not rescaled).
-FLUX_PENALTY_PER_MM = None  # suggested: 1e-7
+FLUX_PENALTY_PER_MM = 1e-7 # suggested: 1e-7
 
 # Capacity bounds below this (mM per step) are set to 0. Kept as an option for
 # testing whether very small bounds make the LP badly scaled. Setting to None
@@ -102,7 +102,7 @@ CAPACITY_MIN_BOUND_MM = None
 # reconstruction/ecoli/scripts/enzyme_capacity/enzyme_capacity_groups.tsv,
 # assigned from EcoCyc pathway classes, with some set manually (see the file
 # header for more information on this). If set to None, this is not used.
-GROUP_PENALTY_MULTIPLE = None  # suggested value: 10
+GROUP_PENALTY_MULTIPLE = 10  # suggested value: 10
 GROUP_PENALTY_WEIGHT_PER_MM = 1e-6
 GROUP_MEDIAN_KCAT = {'Central-CE': 79., 'Central-AFN': 18., 'Intermediate': 5.2, 'Secondary': 2.5}
 UNGROUPED_MEDIAN_KCAT = 13.7
@@ -133,7 +133,7 @@ ENZYME_CAPACITY_GROUPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__fil
 # The class of each uncatalyzed base reaction ID is in
 # reconstruction/ecoli/scripts/enzyme_capacity/enzyme_capacity_uncatalyzed.tsv.
 # TODO (mia): check if it's ok to push enzyme_capacity_uncatalyzed.tsv
-ORPHAN_PENALTY_MULTIPLE = None  # suggested value: 10
+ORPHAN_PENALTY_MULTIPLE = 10  # suggested value: 10
 ORPHAN_STANDIN_COPIES = 'median'  # or just set a number of copies instead
 ORPHAN_USE_GROUP_MEDIANS = True
 ENZYME_CAPACITY_UNCATALYZED_FILE = os.path.join(os.path.dirname(ENZYME_CAPACITY_GROUPS_FILE),
@@ -228,7 +228,7 @@ SHARE_ENZYME_CAPACITY = False
 #     includes 93 measured metabolites, median 0.18 mM, from Bennett et al. 2009).
 #     The upper quartile rather than the median keeps the limit loose (but
 #     hopefully reasonable) for intermediates whose real pools are unknown.
-SUBSTRATE_LIMIT = False
+SUBSTRATE_LIMIT = True
 SUBSTRATE_LIMIT_UNIMOLECULAR_RATE = 6.46e12  # 1/s
 SUBSTRATE_LIMIT_BIMOLECULAR_RATE = 1e7  # 1/(mM x s)
 SUBSTRATE_STANDIN_CONC_MM = 1.4
