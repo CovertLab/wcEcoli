@@ -272,9 +272,9 @@ AA_TARGET_MAX_FOLD = {'GLT[c]': 1.5}
 # mM made is then worth less as the target grows. Linked metabolites (SAM
 # follows Met, see linked_metabolites.tsv) are computed from the held
 # target, so they are held too with no extra code. The first step of each
-# generation still sets targets to current counts. Off by default, and with
+# generation still sets targets to current counts. On by default, but with
 # it off every target is updated exactly as before:
-AA_TARGET_HOLD = False
+AA_TARGET_HOLD = True
 # A pool counts as short when its final count is below
 #     target x (1 - AA_TARGET_HOLD_REL_TOL) - AA_TARGET_HOLD_ABS_COUNTS
 # - AA_TARGET_HOLD_ABS_COUNTS: stochasticRound changes each count by less
