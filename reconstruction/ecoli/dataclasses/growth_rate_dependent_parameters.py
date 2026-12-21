@@ -453,7 +453,7 @@ class GrowthRateParameters(object):
 		return _useFitParameters(doubling_time, **self.RNAP_elongation_rate_params)
 
 	def get_fraction_active_rnap(self, doubling_time):
-		return _useFitParameters(doubling_time, **self.RNAP_active_fraction_params)
+		return fraction_active_rnap(doubling_time, self.RNAP_active_fraction_params)
 
 	def get_fraction_active_ribosome(self, doubling_time):
 		return _useFitParameters(doubling_time, **self.ribosome_active_fraction_params)
@@ -465,6 +465,81 @@ class GrowthRateParameters(object):
 		ppgpp_units, rate_units, fit_vmax, KI, H = self._ribosome_elongation_rate_by_ppgpp
 		vmax = fit_vmax if max_rate is None else max_rate
 		return rate_units * vmax / (1 + (ppgpp.asNumber(ppgpp_units) / KI)**H) / self._charging_fraction_of_max_elong_rate
+
+# The shortest doubling time the active-fraction curve extrapolates to is
+# 20 min (3.0 doublings/h), the fastest growth rate tabulated by
+# Bremer & Dennis 2008 (E. coli B/r in LB). This is already an extreme case
+# for the model, since the shortest doubling time in the data the model uses
+# is 24 min (see growth_rate_dependent_parameters.tsv, from Bremer & Dennis
+# 1996, Table 3). 20 is assigned here based on the 20.9 +/- 0.3 min measured
+# for MG1655 in LB at 37 C (Wang et al. 2010). Faster growth has been reached
+# only rarely, by long-term selection: 19 min to 16.7 min over 60k generations
+# (Vigouroux et al. 2026 (bioRxiv)). Note that below 24 min (and above 100 min),
+# growth-rate fits are extrapolated in the sim, and not all the same way:
+# - mass fractions are clipped to their data range (_clipTau_d),
+# - elongation rates and ribosome active fraction continue the spline's cubic,
+# - this curve continues as a straight line in growth rate.
+MIN_DOUBLING_TIME_ACTIVE_RNAP = 20.  # min
+
+def fraction_active_rnap(doubling_time, fit_params):
+	"""
+	Calcuate the fraction of RNAP actively transcribing at a doubling time.
+	This is the single definition used by the ParCa
+	(GrowthRateParameters.get_fraction_active_rnap) and, through the
+	ppGpp-recovered doubling time, by the sim
+	(Transcription.get_rnap_active_fraction_from_ppGpp).
+
+	Inside the measured range (24-100 min) this is the natural cubic spline
+	through the data (Bremer & Dennis 1996, from Shepherd, Churchward & Bremer
+	1980).
+
+	Past 100 min there are no measurements. The spline's own extrapolation
+	continues its last cubic piece, which falls to a minimum of 0.135 near
+	160 min and then rises without limit (0.632 at 300 min, above 1 past about
+	335 min). Nothing seems to support this behavior. Rather, the measured
+	fraction seems to fall as growth slows (Shepherd 1980); ppGpp, which rises
+	at slow growth, holds RNAP inactive (up to 60% active in ppGpp-deficient
+	strains, Bremer & Dennis 1996); and most RNAP is nonspecifically DNA-bound
+	at slow growth (75% at 0.6 doublings/h, Klumpp & Hwa 2008), with
+	6S RNA able to sequester more in very slowly growing cells.
+
+	So for now, past 100 min the curve continues as a straight line in growth
+	rate (1/doubling time) from its value and slope at 100 min:
+		f(tau) = f(100) + f'(100) * 100 * (1 - 100 / tau)
+	Growth rate is used (rather than doubling time) because the source data are
+	organized by growth rate, and because a straight line in growth rate
+	approaches a finite positive value as growth stops (0.082 here) instead of
+	crossing zero near 300 min, so no floor is needed.
+
+	Below 24 min it continues the same way, as a straight line in growth rate
+	from the spline's value and slope at 24 min (0.354 at 20 min). Below
+	MIN_DOUBLING_TIME_ACTIVE_RNAP (20 min, see the comment above for more info)
+	it is held at the 20 min value. The model probably should not be used to
+	simulate cells this fast without deciding how to parameterize values at
+	that extreme. Unlike the slow end, a line in growth rate at the fast end
+	has no limit (it would pass 1 near 7 min), and the sim can recover very
+	short doubling times when ppGpp drops very low, so the hold keeps the value
+	bounded. For reference, ppGpp-deficient strains show up to 60% of RNAP
+	active (Bremer & Dennis 1996), well above 0.354.
+
+	TODO: the shape past 100 min is a choice, so revisit it before using
+	conditions beyond 100 min (the P-limited RNA-seq column is labelled 156
+	min), ideally against measurements spanning and extending past this range.
+
+	TODO: in the sim this curve's only input is ppGpp, through the recovered
+	doubling time, and ppGpp responds only to tRNA charging (RelA) and SpoT.
+	A slowdown that does not move ppGpp, such as limited NTP supply (which
+	already slows elongation in TranscriptElongation), therefore leaves this
+	fraction unchanged. So note that if cells lower their active fraction for
+	other reasons, that behavior is not included here.
+
+	Args:
+		doubling_time (float with time units, or array): doubling time(s);
+			may be infinite (no growth)
+		fit_params (dict): output of _get_fit_parameters for fractionActiveRnap
+	"""
+	return _useFitParameters(doubling_time, **fit_params,
+		extrapolate='growth_rate', x_min=MIN_DOUBLING_TIME_ACTIVE_RNAP)
 
 def _get_fit_parameters(list_of_dicts, key):
 	# Load rows of data
@@ -512,7 +587,25 @@ def _use_linearized_fit(x, params):
 	x_unitless = x if x_units is None else x.asNumber(x_units)
 	return y_units * fitting.interpolate_linearized_fit(x_unitless, *fit_params)
 
-def _useFitParameters(x_new, function, x_units, y_units, dtype):
+def _useFitParameters(x_new, function, x_units, y_units, dtype,
+		extrapolate=None, x_min=None):
+	"""
+	Evaluate a fit from _get_fit_parameters.
+
+	Args:
+		extrapolate (None or 'growth_rate'): None (default) evaluates the
+			spline as is, including its cubic extrapolation outside the data
+			range. 'growth_rate' is for fits in doubling time. Values inside
+			the data range are unchanged, and outside it, the curve continues
+			as a straight line in growth rate (1/x) from the spline's value and
+			slope at the nearer end of the data, y = y_e + y'_e * x_e * (1 - x_e / x),
+			where x_e is that end point. x may be inf.
+		x_min (float or None): with extrapolate='growth_rate', x values below
+			this are treated as x_min (in x_units). Default None applies none.
+
+	The default reproduces the previous behavior exactly, which the
+	elongation-rate and ribosome-active-fraction fits rely on.
+	"""
 	# Convert to same unit base
 	if units.hasUnit(x_units):
 		x_new = x_new.asNumber(x_units)
@@ -520,7 +613,23 @@ def _useFitParameters(x_new, function, x_units, y_units, dtype):
 		raise Exception("New x value has units but fit does not!")
 
 	# Calculate new interpolated y value
-	y_new = function(x_new)
+	if extrapolate is None:
+		y_new = function(x_new)
+	elif extrapolate == 'growth_rate':
+		x_new = np.asarray(x_new, dtype=float)
+		if x_min is not None:
+			x_new = np.maximum(x_new, x_min)
+		x_lo, x_hi = function.x[0], function.x[-1]
+		# Nearest end knot, so each tail starts from that end's value and slope
+		knot = np.where(x_new > x_hi, x_hi, x_lo)
+		inside = function(np.clip(x_new, x_lo, x_hi))
+		with np.errstate(divide='ignore', invalid='ignore'):
+			tail = function(knot) + function(knot, 1) * knot * (1 - knot / x_new)
+		y_new = np.where((x_new > x_hi) | (x_new < x_lo), tail, inside)
+	else:
+		raise ValueError(f"Unknown extrapolate option: {extrapolate!r}")
+	if x_min is not None and extrapolate is None:
+		raise ValueError("x_min requires extrapolate='growth_rate'")
 
 	# If value should be an integer (i.e. an elongation rate)
 	# round to the nearest integer
