@@ -127,6 +127,9 @@ LIST_OF_DICT_FILENAMES = [
 	os.path.join("adjustments", "protein_deg_rates_adjustments.tsv"),
 	os.path.join("adjustments", "relative_metabolite_concentrations_changes.tsv"),
 	os.path.join("keff_estimates", "keff_estimates_max.tsv"),
+	# Preserved 505-cell ceilings from the 2026-04 sweep; read as
+	# "max_april2026" by the keff_april_replication variant only.
+	os.path.join("keff_estimates", "keff_estimates_max_april2026.tsv"),
 	os.path.join("keff_estimates", "keff_estimates_smoothed_max.tsv"),
 	os.path.join("keff_estimates", "keff_estimates_smoothed_max_buffered.tsv"),
 	os.path.join("keff_estimates", "keff_estimates_v2_gap.tsv"),

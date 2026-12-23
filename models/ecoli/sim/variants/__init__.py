@@ -10,6 +10,7 @@ variants = [
 	'add_one_aa_shift',
 	'condition',
 	'gene_knockout',
+	'keff_april_replication',
 	'keff_estimate_scale',
 	'keff_v2_estimator_sweep',
 	'mene_params',

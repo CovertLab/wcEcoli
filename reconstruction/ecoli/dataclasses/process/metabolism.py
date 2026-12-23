@@ -75,7 +75,7 @@ class Metabolism(object):
 		values below this threshold are treated as noise from reactions that
 		carried near-zero flux in the reference simulations.
 
-		Labels: 'max', 'smoothed_max', 'smoothed_max_buffered',
+		Labels: 'max', 'max_april2026', 'smoothed_max', 'smoothed_max_buffered',
 		'v2_gap', 'v2_smoothed_max', 'v2_drop_top_20'. The plain percentile
 		tables (median, p05-p999) were dropped on 2026-12-20: nothing read
 		them, and their values were unusable below k_eff ~ 1e-3 because they
@@ -83,6 +83,9 @@ class Metabolism(object):
 		"""
 		sources = {
 			'max':          raw_data.keff_estimates.keff_estimates_max,
+			# The ceilings the 2026-04 sweep ran against, kept so the current
+			# estimates are not disturbed; see the file's own header.
+			'max_april2026': raw_data.keff_estimates.keff_estimates_max_april2026,
 			'smoothed_max': raw_data.keff_estimates.keff_estimates_smoothed_max,
 			'smoothed_max_buffered': raw_data.keff_estimates.keff_estimates_smoothed_max_buffered,
 			# v2 estimators (top-K gap, short-window smoothed_max, drop_top_20).
