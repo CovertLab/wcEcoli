@@ -36,14 +36,16 @@ USE_KINETICS = False
 
 ## Enzyme capacity options!
 # - Note that these are intended to be used with USE_KINETICS = False
-# - The current best working combo (as of 12/17/2026) is:
+# - The current best working combo (as of 12/21/2026) is:
 #     USE_KINETICS = False
 #     FLUX_PENALTY_PER_MM = 1e-7
 #     GROUP_PENALTY_MULTIPLE = 10
+#     GROUP_PENALTY_WEIGHT_PER_MM = 1e-4
 #     ORPHAN_PENALTY_MULTIPLE = 10
+#     SHARE_ENZYME_CAPACITY = True
 #     SUBSTRATE_LIMIT = True
 #   with the other options below left at their defaults (so no hard ceiling
-#   from CAPACITY_CEILING_KCAT, and SHARE_ENZYME_CAPACITY off)
+#   from CAPACITY_CEILING_KCAT).
 
 # Set an enzyme-capacity ceiling. When set to a turnover number in 1/s, every catalyzed
 # reaction direction gets the upper bound:
@@ -95,15 +97,16 @@ CAPACITY_MIN_BOUND_MM = None
 # - 10x: in a reproduction from that paper's Supporting Information dataset, roughly
 #   13-21% of enzyme-substrate pairs per group exceed 10x their group median (not a
 #   figure from the paper itself), so most enzymes run free
-# - 1e-6 per mM: above the 1e-7 flux penalty (so a shortcut through a scarce enzyme stops
-#   being cheaper than a longer route through abundant ones) and resolvable by GLPK,
-#   but orders of magnitude below homeostatic costs (~1e-2 per mM and up)
+# - 1e-4 per mM: well above the 1e-7 flux penalty (so a shortcut through a
+# 	scarce enzyme stops being cheaper than a longer route through abundant
+# 	ones) and resolvable by GLPK. The same weight is used for every enzyme and
+# 	every medium.
 # Groups per base reaction ID are in
 # reconstruction/ecoli/scripts/enzyme_capacity/enzyme_capacity_groups.tsv,
 # assigned from EcoCyc pathway classes, with some set manually (see the file
 # header for more information on this). If set to None, this is not used.
 GROUP_PENALTY_MULTIPLE = 10  # suggested value: 10
-GROUP_PENALTY_WEIGHT_PER_MM = 1e-6
+GROUP_PENALTY_WEIGHT_PER_MM = 1e-4
 GROUP_MEDIAN_KCAT = {'Central-CE': 79., 'Central-AFN': 18., 'Intermediate': 5.2, 'Secondary': 2.5}
 UNGROUPED_MEDIAN_KCAT = 13.7
 ENZYME_CAPACITY_GROUPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -166,11 +169,13 @@ ENZYME_CAPACITY_UNCATALYZED_FILE = os.path.join(os.path.dirname(ENZYME_CAPACITY_
 # 	larger error.
 # - If a catalyst has reactions in more than one group, its fastest group sets
 # 	the cost, so excess flux through its slower reactions costs more, by the
-# 	ratio of the medians. At most this is 32x, or 3.2e-5 per mM. Homeostatic
-# 	terms cost (1 - kinetic weight)/target per mM (see _initObjectiveHomeostatic
-# 	in modular_fba.py), so this stays below all of them except those of targets
-# 	above 31,000 mM. Only WATER[c] is that high (about 43,000 mM in a basal
-# 	sim_data after the ParCa's initialize step).
+# 	ratio of the medians. At most this is ~32x (79/2.5 = 31.6), or 3.2e-3 per
+# 	mM. Homeostatic terms cost (1 - kinetic weight)/target per mM (see
+# 	_initObjectiveHomeostatic in modular_fba.py), so the excess cost stays
+# 	below all of them except those of targets above about 310 mM, where the
+# 	two penalties would be equal (1/310 = 3.2e-3). Only WATER[c] is that high
+# 	(about 43,000 mM in a basal sim_data after the ParCa's initialize step,
+# 	with K+ next at about 97 mM).
 # In the LP, each budget row is multiplied by GROUP_PENALTY_MULTIPLE x the
 # largest group median. The constraint and its cost are unchanged, but the row's
 # coefficients become ratios of medians (1 to 32), and its bound is in mM of
@@ -179,9 +184,25 @@ ENZYME_CAPACITY_UNCATALYZED_FILE = os.path.join(os.path.dirname(ENZYME_CAPACITY_
 # 1e-7 by default, applied as tol x (1 + |bound|), see nf_glpk.py) would be a
 # far larger fraction of a low-copy enzyme's budget.
 #
-# Known side effect in rich media: with this on, some aspartate comes in
-# through DcuA in exchange for fumarate, so a little fumarate is excreted.
-SHARE_ENZYME_CAPACITY = False
+# Known limitations with this setting on (set to "True"):
+# - The cost per mM does not rise with how far over its budget an enzyme is, so
+# 	an enzyme with few copies can still carry a very large flux. The main case
+# 	is aspartase running in reverse (fumarate + NH4 -> aspartate) in basal and
+# 	succinate. Once GdhA is also over its budget, both routes for taking up
+# 	ammonia cost about the same per mM.
+# - In rich media, some aspartate comes in through DcuA or DcuB in exchange for
+# 	succinate (TRANS-RXN-106A), so succinate is excreted.
+SHARE_ENZYME_CAPACITY = True
+
+# TODO: the enzyme capacity limits use the same group median kcat for a rxn's
+#  forward and reverse directions. Consider using some form of the Haldane
+#  relationship, Keq = (kcat_f/Km_S)/(kcat_r/Km_P) (see eqn. 5 in Noor et al.
+# 2013), to give each reverse direction its own kcat, with Keq from EcoCyc's
+# Gibbs energies and Km values from some other source. Reactions with several
+# substrates or products probably would need a Km for each.
+# TODO: the enzyme capacity limits assume every enzyme is saturated, so consider
+# scaling each allowance by substrate saturation, [S]/(Km + [S]), so an enzyme
+# can do less when its substrate is low.
 
 # Substrate feasibility limit for spontaneous reactions. Since spontaneous rxns
 # have no enzyme, nothing limits their flux, which is intended and mostly fine.
