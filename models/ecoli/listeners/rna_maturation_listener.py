@@ -31,9 +31,6 @@ class RnaMaturationListener(wholecell.listeners.listener.Listener):
 
 		self.total_maturation_events = 0
 		self.total_degraded_ntps = 0
-		# 1 when maturation and rRNA consolidation were held this step
-		# because the water, proton or PPi allocation was short.
-		self.maturation_held = 0
 		self.unprocessed_rnas_consumed = np.zeros(
 			len(self.unprocessed_rna_ids), dtype=np.float64)
 		self.mature_rnas_generated = np.zeros(
@@ -63,7 +60,6 @@ class RnaMaturationListener(wholecell.listeners.listener.Listener):
 			simulationStep = self.simulationStep(),
 			total_maturation_events = self.total_maturation_events,
 			total_degraded_ntps = self.total_degraded_ntps,
-			maturation_held = self.maturation_held,
 			unprocessed_rnas_consumed = self.unprocessed_rnas_consumed,
 			mature_rnas_generated = self.mature_rnas_generated,
 			maturation_enzyme_counts = self.maturation_enzyme_counts,
