@@ -13,6 +13,7 @@ variants = [
 	'keff_april_replication',
 	'keff_estimate_scale',
 	'keff_max_essential',
+	'keff_max_essential_focused',
 	'keff_v2_estimator_sweep',
 	'mene_params',
 	'metabolism_kinetic_objective_weight',

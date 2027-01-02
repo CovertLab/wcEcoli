@@ -23,6 +23,22 @@ class NegativeCountsError(Exception):
 	pass
 
 
+# TEMPORARY (brief 14 / M1f, 2027-01-01). Per-process request and allocation
+# for the molecules implicated in the NegativeCountsError deaths on the k_eff
+# ladder. BulkMolecules has only ever exposed these for ATP, which is why the
+# December PPi/water mechanism check could not distinguish the two candidate
+# mechanisms: a process granted less than it requested (contention) versus a
+# process spending more than it was granted (a request/spend formula error).
+# Recording requested/allocatedInitial/allocatedFinal per process settles it,
+# since spend = allocatedInitial - allocatedFinal.
+#
+# Write-only: nothing here is read by simulation logic, so results are
+# unaffected. Remove once the allocation audit is closed.
+ALLOCATION_TRACE_MOLECULES = (
+	'WATER[c]', 'PPI[c]', 'PROTON[c]',
+	'AMP[c]', 'CMP[c]', 'GMP[c]', 'UMP[c]')
+
+
 class BulkMolecules(wholecell.states.internal_state.InternalState):
 	_name = 'BulkMolecules'
 
@@ -36,6 +52,8 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 		self._countsAllocatedInitial = None
 		self._countsAllocatedFinal = None
 		self._countsUnallocated = None
+		# TEMPORARY (brief 14): cached row indices for ALLOCATION_TRACE_MOLECULES.
+		self._allocation_trace_indices = None
 
 		self._processIDs = None
 		self._processID_to_index = {}
@@ -93,6 +111,28 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 		self._countsAllocatedInitial = np.zeros((nMolecules, self._nProcesses), dtype)
 		self._countsAllocatedFinal = np.zeros((nMolecules, self._nProcesses), dtype)
 		self._countsUnallocated = np.zeros(nMolecules, dtype)
+
+
+	def _allocationTraceIndices(self):
+		"""
+		TEMPORARY (brief 14): row indices of ALLOCATION_TRACE_MOLECULES.
+
+		Cached because container._objectNames is a list of roughly eighteen
+		thousand entries, so .index() is a linear scan; the existing ATP
+		columns pay that cost three times per timestep.
+		"""
+		if self._allocation_trace_indices is None:
+			names = list(self.container._objectNames)
+			missing = [m for m in ALLOCATION_TRACE_MOLECULES if m not in names]
+			if missing:
+				raise ValueError(
+					'ALLOCATION_TRACE_MOLECULES not present in'
+					' BulkMolecules: %s. Omitting them would change the'
+					' output column set partway through a batch, so refusing'
+					' rather than skipping.' % ', '.join(missing))
+			self._allocation_trace_indices = [
+				(m, names.index(m)) for m in ALLOCATION_TRACE_MOLECULES]
+		return self._allocation_trace_indices
 
 
 	def partition(self, processes):
@@ -254,11 +294,24 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 			subcolumns = subcolumns)
 
 	def tableAppend(self, tableWriter):
+		# TEMPORARY (brief 14): one triple of per-process vectors per molecule
+		# in ALLOCATION_TRACE_MOLECULES, named e.g. water_requested. Each is
+		# indexed by the processNames attribute written in tableCreate.
+		trace = {}
+		for molecule_id, row in self._allocationTraceIndices():
+			prefix = molecule_id.split('[')[0].lower()
+			trace[prefix + '_requested'] = self._countsRequested[row, :]
+			trace[prefix + '_allocated_initial'] = (
+				self._countsAllocatedInitial[row, :])
+			trace[prefix + '_allocated_final'] = (
+				self._countsAllocatedFinal[row, :])
+
 		tableWriter.append(
 			counts = self.container._counts,
 			atpAllocatedInitial = self._countsAllocatedInitial[self.container._objectNames.index("ATP[c]"), :],
 			atpAllocatedFinal = self._countsAllocatedFinal[self.container._objectNames.index("ATP[c]"), :],
 			atpRequested = self._countsRequested[self.container._objectNames.index("ATP[c]"), :],
+			**trace
 			)
 
 
