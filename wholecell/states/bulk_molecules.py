@@ -112,6 +112,77 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 		self._countsAllocatedFinal = np.zeros((nMolecules, self._nProcesses), dtype)
 		self._countsUnallocated = np.zeros(nMolecules, dtype)
 
+		# TEMPORARY (brief 14): per-timestep accumulators for the allocation
+		# trace. These exist because partition() and merge() run ONCE PER
+		# PROCESS PRIORITY GROUP (models/ecoli/sim/simulation.py:61-97 defines
+		# eight) while tableAppend() runs once per timestep, after all of them.
+		# partition() zeroes the whole of _countsRequested and
+		# _countsAllocatedInitial on every call and fills only the current
+		# group's columns, so reading those arrays at table-append time sees
+		# nothing but the last group -- which is (CellDivision,). That is why
+		# the pre-existing atpRequested / atpAllocatedInitial /
+		# atpAllocatedFinal columns are identically zero in every batch
+		# written so far (verified on M1e: 0 nonzero entries across 2632
+		# timesteps x 16 processes). Accumulating each group's own columns as
+		# it is partitioned and merged gives one complete row per timestep.
+		self._allocation_trace_requested = np.zeros(
+			(len(ALLOCATION_TRACE_MOLECULES), self._nProcesses), dtype)
+		self._allocation_trace_initial = np.zeros(
+			(len(ALLOCATION_TRACE_MOLECULES), self._nProcesses), dtype)
+		self._allocation_trace_final = np.zeros(
+			(len(ALLOCATION_TRACE_MOLECULES), self._nProcesses), dtype)
+
+
+	def _accumulateAllocationTrace(self, process_indexes, include_final):
+		"""
+		TEMPORARY (brief 14): copy this priority group's own columns of the
+		allocation trace into the per-timestep accumulators, before the next
+		group's partition() zeroes them.
+
+		Called from partition() (request and grant, which are final at that
+		point) and from merge() (spend, which is only final once the group's
+		processes have run). `include_final` separates the two so a group's
+		grant is not overwritten by its own pre-evolveState copy.
+		"""
+		for i, (_, row) in enumerate(self._allocationTraceIndices()):
+			self._allocation_trace_requested[i, process_indexes] = (
+				self._countsRequested[row, process_indexes])
+			if include_final:
+				self._allocation_trace_final[i, process_indexes] = (
+					self._countsAllocatedFinal[row, process_indexes])
+			else:
+				self._allocation_trace_initial[i, process_indexes] = (
+					self._countsAllocatedInitial[row, process_indexes])
+
+
+	def _allocationTraceTable(self, molecule_indexes):
+		"""
+		TEMPORARY (brief 14): per-process request / grant / spend table for the
+		given molecule rows, read from the LIVE arrays rather than the
+		accumulators, for inclusion in a NegativeCountsError message.
+
+		The fatal check in merge() raises before _post_evolve_state() runs, so
+		the failing timestep is never appended to the BulkMolecules table --
+		the trace ends at the last successful step. Brief 14 item 0 needs the
+		failing step specifically, so it is emitted here, into the .error file
+		that is captured for every death anyway.
+		"""
+		lines = []
+		for molIndex in molecule_indexes:
+			lines.append('  %s  (free pool %d)' % (
+				self._moleculeIDs[molIndex], self.container._counts[molIndex]))
+			lines.append('    %-28s %14s %14s %14s %14s'
+				% ('process', 'requested', 'granted', 'spent', 'grant-request'))
+			for p in range(self._nProcesses):
+				req = int(self._countsRequested[molIndex, p])
+				ini = int(self._countsAllocatedInitial[molIndex, p])
+				fin = int(self._countsAllocatedFinal[molIndex, p])
+				if req == 0 and ini == 0 and fin == 0:
+					continue
+				lines.append('    %-28s %14d %14d %14d %14d'
+					% (self._processIDs[p], req, ini, ini - fin, ini - req))
+		return '\n'.join(lines)
+
 
 	def _allocationTraceIndices(self):
 		"""
@@ -219,6 +290,10 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 
 		np.copyto(self._countsAllocatedFinal, self._countsAllocatedInitial)
 
+		# TEMPORARY (brief 14): capture this group's request and grant before
+		# the next group's partition() zeroes them.
+		self._accumulateAllocationTrace(process_indexes, include_final=False)
+
 
 	def merge(self, processes):
 		if len(processes) == 0:
@@ -232,7 +307,14 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 		# Select columns to merge
 		counts_allocated_final = self._countsAllocatedFinal[:, process_indexes]
 
+		# TEMPORARY (brief 14): capture this group's spend. Placed before the
+		# fatal check so the failing group's numbers are present for the
+		# message below.
+		self._accumulateAllocationTrace(process_indexes, include_final=True)
+
 		if ASSERT_POSITIVE_COUNTS and np.any(counts_allocated_final < 0):
+			negative_molecule_indexes = sorted(set(
+				np.where(self._countsAllocatedFinal < 0)[0].tolist()))
 			raise NegativeCountsError(
 					"Negative value(s) in self._countsAllocatedFinal:\n"
 					+ "\n".join(
@@ -243,6 +325,12 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 						)
 					for molIndex, processIndex in zip(*np.where(self._countsAllocatedFinal < 0))
 					)
+					# TEMPORARY (brief 14): per-process request/grant/spend for
+					# each molecule that went negative, at the failing
+					# timestep. See _allocationTraceTable.
+					+ "\n\nAllocation trace at the failing timestep"
+					  " (simulationStep %d):\n" % self.simulationStep()
+					+ self._allocationTraceTable(negative_molecule_indexes)
 				)
 
 		# Merge counts and calculate mass differences for each process
@@ -297,14 +385,24 @@ class BulkMolecules(wholecell.states.internal_state.InternalState):
 		# TEMPORARY (brief 14): one triple of per-process vectors per molecule
 		# in ALLOCATION_TRACE_MOLECULES, named e.g. water_requested. Each is
 		# indexed by the processNames attribute written in tableCreate.
+		# Read from the per-timestep accumulators, NOT from _countsRequested /
+		# _countsAllocated* directly: those hold only the last priority group
+		# by the time this runs. See _accumulateAllocationTrace.
 		trace = {}
-		for molecule_id, row in self._allocationTraceIndices():
+		for i, (molecule_id, _) in enumerate(self._allocationTraceIndices()):
 			prefix = molecule_id.split('[')[0].lower()
-			trace[prefix + '_requested'] = self._countsRequested[row, :]
+			trace[prefix + '_requested'] = (
+				self._allocation_trace_requested[i, :].copy())
 			trace[prefix + '_allocated_initial'] = (
-				self._countsAllocatedInitial[row, :])
+				self._allocation_trace_initial[i, :].copy())
 			trace[prefix + '_allocated_final'] = (
-				self._countsAllocatedFinal[row, :])
+				self._allocation_trace_final[i, :].copy())
+
+		# Clear for the next timestep. Done here rather than in partition()
+		# because partition() runs once per priority group.
+		self._allocation_trace_requested.fill(0)
+		self._allocation_trace_initial.fill(0)
+		self._allocation_trace_final.fill(0)
 
 		tableWriter.append(
 			counts = self.container._counts,
